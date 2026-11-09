@@ -35,13 +35,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from _ui import Tee, die, echo_config, require_torch  # noqa: E402
 
 # ==================== 可调参数（只改这里） ====================
-DATA_YAML = ROOT / "datasets" / "shwd_neg" / "SHWD_neg.yaml"  # 这次训练用哪份数据
-RUN_NAME = "neg_v1"       # 这次 run 叫什么；结果写到 runs/detect/<这个名字>
-MODEL = "yolo11s.pt"      # 预训练权重；换模型只改这一行
+DATA_YAML = (ROOT / "ultralytics-8.3.163" / "ultralytics-8.3.163"
+             / "ultralytics" / "cfg" / "datasets" / "SHWD.yaml")  # 这次训练用哪份数据（原始 SHWD）
+RUN_NAME = "shwd1280_v1"  # 这次 run 叫什么；结果写到 runs/detect/<这个名字>
+MODEL = str(ROOT / "ultralytics-8.3.163" / "ultralytics-8.3.163" / "yolo11s.pt")  # 本地权重，避免联网下载
 EPOCHS = 50               # 轮数；960 基线就是 50，为省时间砍了就没法比
-IMGSZ = 960               # 输入尺寸；基线 960，改了不可比
-BATCH = -1                # -1 = 自动；显存不够改 8 或 4
-CACHE = "ram"             # ram / disk / none；neg_v1 内存吃紧时可换 disk
+IMGSZ = 1280              # 输入尺寸；960 是旧基线，1280 是当前工作点（训练-推理尺度对齐）
+BATCH = 4                 # 8 GB 卡跑 1280 的稳妥值；显存不够改 2
+CACHE = "ram"             # ram / disk / none；内存吃紧可换 disk
 WORKERS = 0               # Windows 下保持 0，多进程容易卡死
 SEED = 0                  # 固定种子，保证两次可比
 PROJECT = ROOT / "runs" / "detect"   # run 输出根目录
