@@ -76,3 +76,6 @@ demo/p2_demo/app.db
 
 # pip 临时目录（安装残留）
 piptemp/
+
+# 离线演示包（由 export_static_demo.py 生成）
+demo/offline/
