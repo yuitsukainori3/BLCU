@@ -156,6 +156,208 @@ if __name__ == "__main__":
     srv.serve_forever()
 '''
 
+CHECK_UI = r'''# -*- coding: utf-8 -*-
+"""UI 自检：文件清单、页面依赖、外链、导航一致性、主题变量。
+
+只用 Python 标准库，任何 Python 3.8+ 都能跑。
+
+    python check_ui.py ui
+    python check_ui.py ui --json result.json
+
+退出码：0 = 通过；1 = 有问题。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+ALLOWED = {"index.html", "live.html", "stats.html", "theme.css", "nav.js"}
+PAGES = ["index.html", "live.html", "stats.html"]
+NAV_LABELS = ["事件中心", "实时监控", "统计"]
+CSS_VARS = ["--bg", "--panel", "--line", "--ink", "--muted", "--red", "--green"]
+EXTERNAL = re.compile(r"(?:src|href)\s*=\s*[\"'](https?:)?//", re.I)
+
+
+def run(ui_dir: Path) -> dict:
+    rep = {"dir": str(ui_dir), "errors": [], "warnings": [], "files": []}
+    if not ui_dir.is_dir():
+        rep["errors"].append(f"目录不存在：{ui_dir}")
+        return rep
+
+    files = {p.name for p in ui_dir.iterdir() if p.is_file()}
+    rep["files"] = sorted(files)
+    extra = sorted(files - ALLOWED)
+    missing = sorted(ALLOWED - files)
+    if extra:
+        rep["errors"].append(f"多出不允许的文件：{extra}（只允许 {sorted(ALLOWED)}）")
+    if missing:
+        rep["errors"].append(f"缺少文件：{missing}")
+
+    for name in PAGES:
+        p = ui_dir / name
+        if not p.is_file():
+            continue
+        text = p.read_text(encoding="utf-8")
+        if "theme.css" not in text:
+            rep["errors"].append(f"{name} 没有引用 theme.css（三页必须共用主题）")
+        if "nav.js" not in text:
+            rep["errors"].append(f"{name} 没有引用 nav.js（导航必须由它统一渲染）")
+        if 'id="topbar"' not in text:
+            rep["errors"].append(f"{name} 缺少 <header id=\"topbar\">")
+        if EXTERNAL.search(text):
+            rep["errors"].append(f"{name} 引用了外部链接（答辩机器可能断网，禁止 CDN）")
+        if name != "stats.html" and "/api/" not in text:
+            rep["warnings"].append(f"{name} 里没有出现 /api/ 接口调用")
+
+    nav = ui_dir / "nav.js"
+    if nav.is_file():
+        ntext = nav.read_text(encoding="utf-8")
+        for lbl in NAV_LABELS:
+            if lbl not in ntext:
+                rep["errors"].append(f"nav.js 缺少导航项「{lbl}」")
+        if "localStorage" not in ntext:
+            rep["warnings"].append("nav.js 里没看到主题记忆（localStorage）")
+
+    css = ui_dir / "theme.css"
+    if css.is_file():
+        ctext = css.read_text(encoding="utf-8")
+        for v in CSS_VARS:
+            if v not in ctext:
+                rep["errors"].append(f"theme.css 缺少变量 {v}")
+        if 'data-theme="dark"' not in ctext and "data-theme='dark'" not in ctext:
+            rep["errors"].append("theme.css 没有夜间主题（[data-theme=\"dark\"]）")
+        if ":root[data-theme=\"light\"]" not in ctext:
+            rep["warnings"].append("theme.css 没找到白天主题块")
+
+    if not rep["errors"]:
+        pass
+    return rep
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="UI 自检")
+    ap.add_argument("dir", type=Path, help="ui 目录")
+    ap.add_argument("--json", type=Path, default=None)
+    args = ap.parse_args(argv)
+
+    rep = run(args.dir.expanduser().resolve())
+    print(f"目录：{rep['dir']}")
+    print(f"文件 {len(rep['files'])} 个：{', '.join(rep['files']) or '（空）'}")
+    print()
+    if rep["errors"]:
+        print("❌ 不通过：")
+        for e in rep["errors"]:
+            print("  -", e)
+    else:
+        print("✅ 自检通过")
+    for w in rep["warnings"]:
+        print("  ⚠️ ", w)
+
+    if args.json:
+        args.json.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\n结果已写入 {args.json}")
+    return 1 if rep["errors"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
+AI_DOC = """# 给 AI 助手的说明（UI 优化包）
+
+> 你在协助一组大学生优化「工地安全帽检测系统」的网页界面。
+> 他们不是前端专业，改动要**稳、小、能验证**。
+
+## 0. 背景
+
+- 三个页面：事件中心（`index.html`）、实时监控（`live.html`）、统计（`stats.html`）；
+- 后端 FastAPI 已跑通，接口契约见 `docs/API.md`；
+- 你的任务是**改界面**，不是改接口。
+
+## 1. 包结构
+
+```
+uikit/
+├─ mock_server.py   假数据服务器（标准库，无需装依赖）
+├─ check_ui.py      自检脚本（交回前必须跑）
+├─ ui/              要改的文件
+│  ├─ index.html    事件中心
+│  ├─ live.html     实时监控
+│  ├─ stats.html    统计
+│  ├─ theme.css     白天/黑夜两套变量
+│  └─ nav.js        三页共用顶栏 + 主题切换
+└─ data/            40 条假事件 + 40 张抓拍
+```
+
+## 2. 命令契约
+
+| 命令 | 作用 | 退出码 |
+|---|---|---|
+| `python mock_server.py` | 起预览服务，默认 8000；`PORT=8001 python mock_server.py` 换端口 | Ctrl+C 结束 |
+| `python check_ui.py ui` | 自检：文件清单、页面依赖、外链、导航、主题变量 | 0 通过 / 1 有问题 |
+
+**预览地址**：<http://127.0.0.1:8000/>、`/live.html`、`/stats.html`。
+改完 `ui/` 里的文件**刷新浏览器即可**，不用重启服务。
+
+## 3. 必须遵守的约束
+
+1. **只允许 5 个文件**：`index.html`、`live.html`、`stats.html`、`theme.css`、`nav.js`；
+2. **不许改接口**：`/api/events`、`/api/events/{id}/status`、`/api/stats`、`/api/live/status`、`/api/stream`、`/captures/`；
+3. **不许改字段名**：`id / camera / track_id / start_sec / end_sec / ratio / capture / status`；
+4. **不许引外部资源**（CDN、字体库、图表库）——答辩机器可能断网；
+5. **三页必须共用** `theme.css` 与 `nav.js`，不许各自写一套顶栏；
+6. **导航文字与顺序固定**：事件中心 / 实时监控 / 统计。
+
+## 4. 设计要点
+
+- 主题靠 CSS 变量：改 `theme.css` 顶部变量，三页一起变；
+- 顶栏由 `nav.js` 渲染，页面里只留 `<header id="topbar"></header>`；
+- 目标分辨率 **1366×768 不出现横向滚动**；
+- 抓拍图用 `object-fit: contain` 或 `cover`，不能拉伸变形；
+- 状态标签三种：`open`（待处理，红）/ `handled`（已处理，绿）/ `false_positive`（误报，灰）。
+
+## 5. 标准工作流程
+
+1. 起预览：`python mock_server.py`；
+2. 读要改的页面，确认改动点（一次只动 2—3 处）；
+3. 改 `ui/` 里的文件；
+4. 刷新页面看效果，**同时看浏览器控制台有没有报错**；
+5. 跑 `python check_ui.py ui`，必须 `✅ 自检通过`；
+6. 输出改动说明（见第 7 节）。
+
+## 6. 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 页面打不开 | 端口被占：`PORT=8001 python mock_server.py` |
+| 改了没变化 | 浏览器缓存：Ctrl+F5；或确认改的是 `ui/` 不是别的副本 |
+| 抓拍图裂开 | `data/captures/` 里的文件名与 `events.json` 的 `capture` 对不上 |
+| 顶栏不显示 | 页面缺 `<header id="topbar"></header>` 或没引 `nav.js` |
+| 主题切换无效 | `theme.css` 缺 `[data-theme="dark"]` 变量块 |
+
+## 7. 交付说明（必须包含）
+
+```
+1. 改了哪些文件
+2. 想解决的问题（一句话）
+3. 具体改动（≤3 条，每条写"原来 → 现在"）
+4. 截图：before / after（带浏览器窗口）
+5. check_ui.py 的完整输出与退出码
+6. 没想好 / 需要讨论的地方
+```
+
+## 8. 不要做的事
+
+- 不要引入框架（Vue/React）或构建工具；
+- 不要为了好看牺牲可读性（字号不要小于 12px，对比度要够）；
+- 不要改文件名、不要新增文件；
+- 不要把 `data/` 或 `mock_server.py` 一起交回。
+"""
+
+
 README = """# UI 优化包（给组员）
 
 ## 这是什么
@@ -254,8 +456,10 @@ def main(argv=None) -> int:
         shutil.copy2(args.captures / name, out / "data" / "captures" / name)
         copied += 1
 
-    # 3) 服务器与说明（README = 使用说明 + 交接说明，后者直接引用 docs/，避免两处维护）
+    # 3) 服务器、自检与说明（README = 使用说明 + 交接说明，后者直接引用 docs/，避免两处维护）
     (out / "mock_server.py").write_text(MOCK, encoding="utf-8")
+    (out / "check_ui.py").write_text(CHECK_UI, encoding="utf-8")
+    (out / "AI说明.md").write_text(AI_DOC, encoding="utf-8")
     readme = README
     handoff = ROOT / "docs" / "UI交接说明.md"
     if handoff.is_file():
