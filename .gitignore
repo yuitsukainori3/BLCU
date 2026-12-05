@@ -88,3 +88,6 @@ demo/p2_demo/captures/live_*.jpg
 
 # 组员解压出来的 UI 包副本
 demo/UI优化包/
+
+# demo 样例视频（唯一的视频例外）
+!demo/sample/*.mp4

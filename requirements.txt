@@ -1,0 +1,18 @@
+# 演示环境依赖（Python 3.11 验证通过）
+# 安装：pip install -r requirements.txt
+# 有 NVIDIA 显卡时，torch/torchvision 请按 https://pytorch.org 的 CUDA 版本选择安装命令；
+# 下面写的是本机验证过的版本（CUDA 12.8 构建）。
+
+torch==2.7.1
+torchvision==0.22.1
+ultralytics==8.3.163
+opencv-python==5.0.0
+numpy==2.4.6
+
+# 事件服务（P2 接口与网页）
+fastapi==0.165.1
+uvicorn==0.55.0
+pydantic==2.14.4
+
+# ByteTrack 跟踪必需（ultralytics 的 track() 依赖它）
+lap==0.5.14

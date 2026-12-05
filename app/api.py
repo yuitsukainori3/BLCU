@@ -39,11 +39,21 @@ from .live import LiveWorker
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.environ.get("P2_DB", ROOT / "demo" / "p2_demo" / "app.db"))
 CAPTURES = Path(os.environ.get("P2_CAPTURES", ROOT / "demo" / "p2_demo" / "captures"))
-LIVE_VIDEO = Path(os.environ.get(
-    "P2_LIVE_VIDEO",
-    r"F:\qq\public_stock\Commons_Moira_Close_construction_workers_720p_CC-BY-SA-4.0.webm"))
-LIVE_START = float(os.environ.get("P2_LIVE_START", "505"))   # 从有违规的片段开始循环
-LIVE_LEN = float(os.environ.get("P2_LIVE_LEN", "45"))
+SAMPLE_VIDEO = ROOT / "demo" / "sample" / "moira_8s_540p.mp4"
+
+
+def _pick_live_video() -> tuple[Path, float, float]:
+    """选实时视频：环境变量优先；没有就用仓库里的样例；再没有才用本机路径。"""
+    env = os.environ.get("P2_LIVE_VIDEO")
+    if env and Path(env).is_file():
+        return Path(env), float(os.environ.get("P2_LIVE_START", "505")), float(os.environ.get("P2_LIVE_LEN", "45"))
+    if SAMPLE_VIDEO.is_file():
+        return SAMPLE_VIDEO, 0.0, 0.0          # 样例本身就是 505 秒起截的片段
+    return (Path(os.environ.get("P2_LIVE_VIDEO", r"F:\qq\public_stock\Commons_Moira_Close_construction_workers_720p_CC-BY-SA-4.0.webm")),
+            float(os.environ.get("P2_LIVE_START", "505")), float(os.environ.get("P2_LIVE_LEN", "45")))
+
+
+LIVE_VIDEO, LIVE_START, LIVE_LEN = _pick_live_video()
 DET_WEIGHTS = ROOT / "artifacts" / "weights" / "helmet_v0.1.0.pt"
 PERSON_WEIGHTS = ROOT / "ultralytics-8.3.163" / "ultralytics-8.3.163" / "yolo11s.pt"
 STATIC = ROOT / "app" / "static"

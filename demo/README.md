@@ -3,6 +3,42 @@
 这是 [docs/P2_系统实现流程.md](../docs/P2_系统实现流程.md) 第 1 步的**可运行样例**：
 一段视频 → 跟踪人 → 判定 → 事件清单 + 抓拍图 + 静态网页。
 
+## 从 clone 到跑起来（新机器必看）
+
+```powershell
+# 1) 装依赖（Python 3.11；有显卡的按 pytorch 官网选 CUDA 版本）
+pip install -r requirements.txt
+
+# 2) 拉模型权重（本仓库用 Git LFS 存 artifacts/）
+git lfs install
+git lfs pull
+# 拉完确认不是 130 字节的指针文件：
+#   artifacts/weights/helmet_v0.1.0.pt 应该在 20MB 左右
+
+# 3) 人体检测模型（COCO yolo11s.pt）第一次用会自动下载；
+#    没网就把 yolo11s.pt 放到 ultralytics-8.3.163/ultralytics-8.3.163/ 下
+
+# 4) 导入示例事件并启动服务
+python scripts\import_events.py --reset
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
+```
+
+打开 <http://127.0.0.1:8000/>。
+
+**实时页不需要自己准备视频**：仓库里带了 `demo/sample/moira_8s_540p.mp4`（8 秒、960×540、含裸头），
+服务发现环境变量 `P2_LIVE_VIDEO` 指向的文件不存在时会自动用它。
+想换成自己的视频：`set P2_LIVE_VIDEO=D:\xxx.mp4` 再启动。
+
+### 常见问题
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| `ModuleNotFoundError: ultralytics` | 没装依赖，或没 `pip install -r requirements.txt` |
+| `ModuleNotFoundError: lap` | ByteTrack 需要它：`pip install lap`（装不上见下方说明） |
+| 权重只有 130 字节 | 还是 LFS 指针：`git lfs pull` |
+| 实时页一直 "warming up" | 首次加载模型约 20—30 秒；超过 1 分钟看控制台报错 |
+| `pip install` 报 `Permission denied` | 临时目录权限问题：`$env:TMP="C:\pip-temp"; $env:TEMP=$env:TMP` 后重试 |
+
 ## 里面有什么
 
 ```
