@@ -82,3 +82,9 @@ demo/offline/
 
 # UI 开发包（由 make_uikit.py 生成）
 demo/uikit/
+
+# 运行产生的抓拍（demo 只保留 8 张样例）
+demo/p2_demo/captures/live_*.jpg
+
+# 组员解压出来的 UI 包副本
+demo/UI优化包/
