@@ -205,10 +205,7 @@ python mock_server.py
 
 ## 交付方式
 
-改完把 **`ui/` 整个目录**打包发回（不要带 `data/` 和 `mock_server.py`），
-命名 `UI_<你的名字>_<日期>.zip`。
-
-附一句话说明：改了什么、为什么这么改、哪些地方还没想好。
+见下方 **《UI 修改交回说明》**：交什么、汇报模板、红线、验收清单都在那里。
 """
 
 
@@ -257,9 +254,13 @@ def main(argv=None) -> int:
         shutil.copy2(args.captures / name, out / "data" / "captures" / name)
         copied += 1
 
-    # 3) 服务器与说明
+    # 3) 服务器与说明（README = 使用说明 + 交接说明，后者直接引用 docs/，避免两处维护）
     (out / "mock_server.py").write_text(MOCK, encoding="utf-8")
-    (out / "README.md").write_text(README, encoding="utf-8")
+    readme = README
+    handoff = ROOT / "docs" / "UI交接说明.md"
+    if handoff.is_file():
+        readme += "\n\n---\n\n" + handoff.read_text(encoding="utf-8").strip() + "\n"
+    (out / "README.md").write_text(readme, encoding="utf-8")
 
     print(f"UI 包已生成：{out}")
     print(f"  前端 {len(list((out / 'ui').iterdir()))} 个文件；事件 {len(items)} 条；抓拍 {copied} 张")
