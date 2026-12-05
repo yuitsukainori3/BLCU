@@ -66,3 +66,6 @@ Thumbs.db
 ~$*
 .tmp/
 .dsh-office-*/
+
+# 组员解压的标注包（图片不进仓库）
+0make_dataset/moira_train_150/
