@@ -1,0 +1,121 @@
+{
+  "video": "Commons_Moira_Close_construction_workers_720p_CC-BY-SA-4.0.webm",
+  "camera": "moira",
+  "fps": 29.97,
+  "start_sec": 512.0,
+  "frames": 839,
+  "tracks": 48,
+  "events": 9,
+  "ms_per_frame": 47.6,
+  "created_at": "2026-12-05T15:42:49",
+  "items": [
+    {
+      "event_id": 1,
+      "camera": "moira",
+      "track_id": 4,
+      "start_frame": 15347,
+      "end_frame": 15361,
+      "start_sec": 512.08,
+      "end_sec": 512.55,
+      "ratio": 1.0,
+      "capture": "captures/0001.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 2,
+      "camera": "moira",
+      "track_id": 1,
+      "start_frame": 15440,
+      "end_frame": 15454,
+      "start_sec": 515.18,
+      "end_sec": 515.65,
+      "ratio": 0.6,
+      "capture": "captures/0002.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 3,
+      "camera": "moira",
+      "track_id": 16,
+      "start_frame": 15731,
+      "end_frame": 15745,
+      "start_sec": 524.89,
+      "end_sec": 525.36,
+      "ratio": 1.0,
+      "capture": "captures/0003.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 4,
+      "camera": "moira",
+      "track_id": 17,
+      "start_frame": 15840,
+      "end_frame": 15854,
+      "start_sec": 528.53,
+      "end_sec": 529.0,
+      "ratio": 0.6,
+      "capture": "captures/0004.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 5,
+      "camera": "moira",
+      "track_id": 21,
+      "start_frame": 15880,
+      "end_frame": 15894,
+      "start_sec": 529.86,
+      "end_sec": 530.33,
+      "ratio": 0.6,
+      "capture": "captures/0005.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 6,
+      "camera": "moira",
+      "track_id": 19,
+      "start_frame": 15887,
+      "end_frame": 15901,
+      "start_sec": 530.1,
+      "end_sec": 530.56,
+      "ratio": 0.6,
+      "capture": "captures/0006.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 7,
+      "camera": "moira",
+      "track_id": 30,
+      "start_frame": 16007,
+      "end_frame": 16021,
+      "start_sec": 534.1,
+      "end_sec": 534.57,
+      "ratio": 0.67,
+      "capture": "captures/0007.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 8,
+      "camera": "moira",
+      "track_id": 41,
+      "start_frame": 16131,
+      "end_frame": 16145,
+      "start_sec": 538.24,
+      "end_sec": 538.71,
+      "ratio": 0.6,
+      "capture": "captures/0008.jpg",
+      "status": "open"
+    },
+    {
+      "event_id": 9,
+      "camera": "moira",
+      "track_id": 45,
+      "start_frame": 16161,
+      "end_frame": 16175,
+      "start_sec": 539.24,
+      "end_sec": 539.71,
+      "ratio": 0.6,
+      "capture": "captures/0009.jpg",
+      "status": "open"
+    }
+  ]
+}
