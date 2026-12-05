@@ -3,35 +3,26 @@
 <head>
 <meta charset="utf-8">
 <title>筑安慧眼 · 实时监控</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/nav.js"></script>
 <style>
-  :root { --bg:#0f1419; --panel:#171e26; --line:#243040; --ink:#e6edf3; --muted:#8b98a5; --red:#ff6b5e; --green:#3fb950; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,"Microsoft YaHei",sans-serif; }
-  nav { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; gap:18px; align-items:center; }
-  nav a { color:var(--muted); text-decoration:none; font-size:14px; }
-  nav a.on, nav a:hover { color:var(--ink); }
-  .wrap { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:16px; padding:16px 20px 28px; }
-  .stage { background:#000; border:1px solid var(--line); border-radius:12px; overflow:hidden; position:relative; }
-  .stage img { width:100%; display:block; min-height:320px; object-fit:contain; }
-  .badge { position:absolute; left:12px; top:12px; background:rgba(0,0,0,.55); padding:4px 10px; border-radius:20px; font-size:12px; color:#fff; }
-  .side { display:flex; flex-direction:column; gap:10px; min-width:0; }
-  .side h2 { font-size:14px; margin:4px 0 2px; color:var(--muted); font-weight:500; }
-  .item { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 10px; display:flex; gap:10px; }
-  .item img { width:78px; height:130px; object-fit:cover; border-radius:6px; background:#000; flex:none; }
-  .item .t { font-size:13px; line-height:1.7; min-width:0; }
-  .tag { color:var(--red); }
-  .muted { color:var(--muted); font-size:12px; }
-  .empty { color:var(--muted); padding:24px 8px; font-size:13px; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 16px 24px 28px; }
+  .stage { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+           background: #000; box-shadow: var(--shadow); }
+  .stage img { width: 100%; display: block; min-height: 320px; object-fit: contain; }
+  .badge { position: absolute; left: 12px; top: 12px; background: rgba(0,0,0,.55); color: #fff;
+           padding: 4px 10px; border-radius: 20px; font-size: 12px; }
+  .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .side h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 2px 0 4px; }
+  .item { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 8px 10px; display: flex; gap: 10px; box-shadow: var(--shadow); }
+  .item img { width: 76px; height: 126px; object-fit: cover; border-radius: 6px; background: var(--gray-bg); flex: none; }
+  .item .t { font-size: 13px; line-height: 1.7; min-width: 0; }
 </style>
 </head>
-<body>
-<nav>
-  <strong>= 筑安慧眼</strong>
-  <a href="/">事件中心</a>
-  <a class="on" href="/live.html">实时监控</a>
-  <a href="/stats.html">统计</a>
-  <span class="muted" id="status" style="margin-left:auto"></span>
-</nav>
+<body data-page="live">
+<header id="topbar"></header>
+
 <div class="wrap">
   <div class="stage">
     <span class="badge" id="badge">连接中…</span>
@@ -42,13 +33,9 @@
     <div id="feed"><div class="empty">等待事件…</div></div>
   </div>
 </div>
-<script>
-const feed = document.getElementById('feed');
-const badge = document.getElementById('badge');
-const statusEl = document.getElementById('status');
-let seen = new Set();
 
-function tagText(s){return s==='handled'?'已处理':(s==='false_positive'?'误报':'待处理');}
+<script>
+function tagText(s) { return s === 'handled' ? '已处理' : (s === 'false_positive' ? '误报' : '待处理'); }
 
 async function tick() {
   try {
@@ -56,23 +43,24 @@ async function tick() {
       fetch('/api/events?limit=6').then(r => r.json()),
       fetch('/api/live/status').then(r => r.json())
     ]);
-    statusEl.textContent = `实时 ${st.fps} fps · 本次已产生 ${st.events_emitted} 条`;
-    badge.textContent = st.running ? '● 实时' : '○ 未启动';
+    document.getElementById('top-status').textContent = `实时 ${st.fps} fps · 本次已产生 ${st.events_emitted} 条`;
+    document.getElementById('badge').textContent = st.running ? '● 实时' : '○ 未启动';
 
     const items = evs.items || [];
-    if (!items.length) { return; }
+    const feed = document.getElementById('feed');
+    if (!items.length) { feed.innerHTML = '<div class="empty">等待事件…</div>'; return; }
     feed.innerHTML = items.map(ev => `
       <div class="item">
         <img src="/captures/${ev.capture.split('/').pop()}" alt="event ${ev.id}" loading="lazy">
         <div class="t">
           <b>#${ev.id}</b> <span class="tag">未戴安全帽</span><br>
           <span class="muted">轨迹 ${ev.track_id} · ${Number(ev.start_sec).toFixed(1)}s</span><br>
-          <span class="muted">判定比例 ${(ev.ratio*100).toFixed(0)}%</span><br>
+          <span class="muted">判定比例 ${(ev.ratio * 100).toFixed(0)}%</span><br>
           <span class="muted">${tagText(ev.status)}</span>
         </div>
       </div>`).join('');
   } catch (e) {
-    statusEl.textContent = '接口连接失败';
+    document.getElementById('top-status').textContent = '接口连接失败';
   }
 }
 tick();

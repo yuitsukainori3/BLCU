@@ -3,42 +3,36 @@
 <head>
 <meta charset="utf-8">
 <title>筑安慧眼 · 统计</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/nav.js"></script>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --ink:#1f2933; --muted:#66727e; }
-  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,"Microsoft YaHei",sans-serif; }
-  nav { padding:12px 24px; border-bottom:1px solid var(--line); display:flex; gap:18px; align-items:center; background:#fff; }
-  nav a { color:var(--muted); text-decoration:none; font-size:14px; }
-  nav a.on, nav a:hover { color:var(--ink); }
-  main { padding:20px 24px 40px; }
-  table { border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; min-width:520px; }
-  th, td { padding:10px 16px; text-align:left; border-bottom:1px solid var(--line); font-size:14px; }
-  th { background:#fafbfc; color:var(--muted); font-weight:500; }
-  tr:last-child td { border-bottom:none; }
-  .num { text-align:right; font-variant-numeric:tabular-nums; }
-  .bar { height:8px; background:#eaeef2; border-radius:4px; overflow:hidden; min-width:120px; }
-  .bar > i { display:block; height:100%; background:#c0392b; }
-  .muted { color:var(--muted); font-size:13px; }
+  main { padding: 20px 24px 40px; }
+  h2 { font-size: 16px; font-weight: 600; margin: 4px 0 14px; }
+  table { border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 10px; overflow: hidden; min-width: 560px; box-shadow: var(--shadow); }
+  th, td { padding: 10px 16px; text-align: left; border-bottom: 1px solid var(--line); font-size: 14px; }
+  th { background: var(--panel-2); color: var(--muted); font-weight: 500; }
+  tr:last-child td { border-bottom: none; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; background: var(--gray-bg); border-radius: 4px; overflow: hidden; min-width: 120px; }
+  .bar > i { display: block; height: 100%; background: var(--red); }
 </style>
 </head>
-<body>
-<nav>
-  <strong>= 筑安慧眼</strong>
-  <a href="/">事件中心</a>
-  <a href="/live.html">实时监控</a>
-  <a class="on" href="/stats.html">统计</a>
-</nav>
+<body data-page="stats">
+<header id="topbar"></header>
+
 <main>
-  <h2 style="font-size:18px;margin:6px 0 14px">按天 / 摄像头</h2>
+  <h2>按天 / 摄像头</h2>
   <table id="tbl">
     <thead><tr><th>日期</th><th>摄像头</th><th class="num">事件</th><th class="num">已处理</th><th class="num">误报</th><th>占比</th></tr></thead>
     <tbody><tr><td colspan="6" class="muted">加载中…</td></tr></tbody>
   </table>
   <p class="muted" id="sum" style="margin-top:12px"></p>
 </main>
+
 <script>
 async function load() {
-  const r = await fetch('/api/stats');
-  const { items } = await r.json();
+  const { items } = await (await fetch('/api/stats')).json();
   const tb = document.querySelector('#tbl tbody');
   if (!items.length) { tb.innerHTML = '<tr><td colspan="6" class="muted">还没有数据</td></tr>'; return; }
   const max = Math.max(...items.map(i => i.total));
@@ -50,6 +44,7 @@ async function load() {
     </tr>`).join('');
   const total = items.reduce((s, i) => s + i.total, 0);
   document.getElementById('sum').textContent = `合计 ${total} 条事件`;
+  document.getElementById('top-status').textContent = `${items.length} 个分组`;
 }
 load();
 </script>
