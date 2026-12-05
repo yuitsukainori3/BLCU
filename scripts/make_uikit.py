@@ -36,6 +36,7 @@ MOCK = r'''# -*- coding: utf-8 -*-
 
 import json
 import mimetypes
+import os
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -149,8 +150,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    srv = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
-    print("UI 预览：http://127.0.0.1:8000   （Ctrl+C 停止）")
+    port = int(os.environ.get("PORT", "8000"))
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"UI 预览：http://127.0.0.1:{port}   （Ctrl+C 停止；换端口：PORT=8001 python mock_server.py）", flush=True)
     srv.serve_forever()
 '''
 
@@ -231,21 +233,29 @@ def main(argv=None) -> int:
         if f.is_file():
             shutil.copy2(f, out / "ui" / f.name)
 
-    # 2) 假数据
+    # 2) 假数据：只导出「抓拍图确实存在」的事件，避免页面上出现裂图
     conn = db.connect(args.db)
-    items = db.list_events(conn, limit=args.max_events)
-    items.reverse()
+    raw = db.list_events(conn, limit=2000)          # 新的在前
+    picked, used = [], set()
+    for e in raw:
+        name = Path(e.get("capture") or "").name
+        src = args.captures / name
+        if not name or not src.is_file():
+            continue
+        if name in used:
+            continue
+        used.add(name)
+        picked.append(e)
+        if len(picked) >= args.max_events:
+            break
+    items = list(reversed(picked))
     (out / "data" / "events.json").write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
 
     copied = 0
     for e in items:
-        name = Path(e.get("capture") or "").name
-        src = args.captures / name
-        if name and src.is_file() and not (out / "data" / "captures" / name).exists():
-            if copied >= args.max_captures:
-                break
-            shutil.copy2(src, out / "data" / "captures" / name)
-            copied += 1
+        name = Path(e["capture"]).name
+        shutil.copy2(args.captures / name, out / "data" / "captures" / name)
+        copied += 1
 
     # 3) 服务器与说明
     (out / "mock_server.py").write_text(MOCK, encoding="utf-8")
