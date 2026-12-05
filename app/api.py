@@ -35,6 +35,7 @@ from pydantic import BaseModel
 
 from . import db
 from .live import LiveWorker
+from .paths import resolve_det_weights, resolve_person_weights
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.environ.get("P2_DB", ROOT / "demo" / "p2_demo" / "app.db"))
@@ -54,8 +55,8 @@ def _pick_live_video() -> tuple[Path, float, float]:
 
 
 LIVE_VIDEO, LIVE_START, LIVE_LEN = _pick_live_video()
-DET_WEIGHTS = ROOT / "artifacts" / "weights" / "helmet_v0.1.0.pt"
-PERSON_WEIGHTS = ROOT / "ultralytics-8.3.163" / "ultralytics-8.3.163" / "yolo11s.pt"
+DET_WEIGHTS = resolve_det_weights()          # 缺权重时这里就报错，并提示 git lfs pull
+PERSON_WEIGHTS = resolve_person_weights()    # 仓库没有 yolo11s.pt 时交给 ultralytics 自动下载
 STATIC = ROOT / "app" / "static"
 
 app = FastAPI(title="筑安慧眼 · 事件服务", version="0.2.0")
