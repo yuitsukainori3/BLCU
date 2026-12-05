@@ -183,16 +183,22 @@ def main(argv=None) -> int:
             if len(r.boxes):
                 xyxy = r.boxes.xyxy.cpu().numpy().astype(float)
                 cls = r.boxes.cls.cpu().numpy().astype(int)
+                conf = r.boxes.conf.cpu().numpy().astype(float)
                 if args.no_filter:
                     keep = np.ones(len(xyxy), bool)
                 else:
                     rp = per.predict(img, imgsz=PERSON_IMGSZ, conf=0.25, classes=[0], verbose=False)[0]
                     pb = rp.boxes.xyxy.cpu().numpy().astype(float)
                     keep = iou_mat(xyxy, pb).max(axis=1) > 0.01 if len(pb) else np.zeros(len(xyxy), bool)
+                # 跨类别去重：同一颗头不能既 head 又 helmet（预标注常见），按置信度保留一个
+                idx = np.where(keep)[0]
+                picked: list[int] = []
+                for i in idx[np.argsort(-conf[idx])]:
+                    if all(iou_mat(xyxy[i:i + 1], xyxy[j:j + 1])[0, 0] <= 0.7 for j in picked):
+                        picked.append(int(i))
                 h, w = img.shape[:2]
-                for b, c, k in zip(xyxy, cls, keep):
-                    if not k:
-                        continue
+                for i in picked:
+                    b, c = xyxy[i], cls[i]
                     x1, y1, x2, y2 = b
                     cx, cy = (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
                     bw, bh = (x2 - x1) / w, (y2 - y1) / h
