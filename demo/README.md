@@ -75,8 +75,13 @@ python scripts\import_events.py --json demo\p2_demo\events.json --db demo\p2_dem
 python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
 
 # 3) 浏览器打开
-#    http://127.0.0.1:8000/
+#    http://127.0.0.1:8000/           事件中心
+#    http://127.0.0.1:8000/live.html  实时监控（视频流 + 新事件）
+#    http://127.0.0.1:8000/stats.html 统计
 ```
+
+实时页的视频来自后台线程：从 `P2_LIVE_START`（默认 505 秒）开始循环播放 `P2_LIVE_LEN`（默认 45 秒）的片段，
+该片段含裸头，所以几秒内就能看到事件。首次打开约有 20—30 秒预热（加载模型 + 初始化跟踪器），页面会显示"warming up"。
 
 自测过的接口：
 

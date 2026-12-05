@@ -1,50 +1,90 @@
 # -*- coding: utf-8 -*-
-"""事件查询接口（FastAPI）。
+"""事件查询 + 实时推流接口（FastAPI）。
 
 启动（在仓库根目录）：
 
     python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
 
+页面：
+    /            事件中心（轮询、可标记已处理/误报）
+    /live.html   实时页（视频流 + 新事件）
+    /stats.html  统计页
+
 接口：
+    GET  /api/events?status=&camera=&limit=&offset=
+    GET  /api/events/{id}
+    POST /api/events/{id}/status  {"status": "handled|false_positive|open"}
+    GET  /api/stats?day=YYYY-MM-DD
+    GET  /api/stream            MJPEG 实时流
+    GET  /api/live/status       实时线程状态
+    GET  /captures/{name}
 
-    GET  /api/events?status=&camera=&limit=&offset=   事件列表（新的在前）
-    GET  /api/events/{id}                             单条事件
-    POST /api/events/{id}/status  {"status": "..."}   标记已处理 / 误报
-    GET  /api/stats?day=YYYY-MM-DD                    按天+摄像头统计
-    GET  /captures/{name}                             抓拍图
-    GET  /                                            事件页面（动态轮询）
-
-数据位置可用环境变量覆盖：P2_DB、P2_CAPTURES。
+环境变量：P2_DB、P2_CAPTURES、P2_LIVE_VIDEO
 """
 
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import db
+from .live import LiveWorker
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.environ.get("P2_DB", ROOT / "demo" / "p2_demo" / "app.db"))
 CAPTURES = Path(os.environ.get("P2_CAPTURES", ROOT / "demo" / "p2_demo" / "captures"))
+LIVE_VIDEO = Path(os.environ.get(
+    "P2_LIVE_VIDEO",
+    r"F:\qq\public_stock\Commons_Moira_Close_construction_workers_720p_CC-BY-SA-4.0.webm"))
+LIVE_START = float(os.environ.get("P2_LIVE_START", "505"))   # 从有违规的片段开始循环
+LIVE_LEN = float(os.environ.get("P2_LIVE_LEN", "45"))
+DET_WEIGHTS = ROOT / "artifacts" / "weights" / "helmet_v0.1.0.pt"
+PERSON_WEIGHTS = ROOT / "ultralytics-8.3.163" / "ultralytics-8.3.163" / "yolo11s.pt"
 STATIC = ROOT / "app" / "static"
 
-app = FastAPI(title="筑安慧眼 · 事件服务", version="0.1.0")
+app = FastAPI(title="筑安慧眼 · 事件服务", version="0.2.0")
 _conn = db.connect(DB_PATH)
+CAPTURES.mkdir(parents=True, exist_ok=True)
+
+_worker: LiveWorker | None = None
 
 
 class StatusBody(BaseModel):
     status: str
 
 
+def _on_event(ev: dict, crop) -> None:
+    """实时事件回调：存抓拍 + 写库。"""
+    import cv2
+
+    name = f"live_{int(time.time() * 1000)}.jpg"
+    if crop is not None and getattr(crop, "size", 0):
+        cv2.imwrite(str(CAPTURES / name), crop)
+        ev = dict(ev, capture=f"captures/{name}")
+    db.insert_events(_conn, [ev])
+
+
+def _get_worker() -> LiveWorker:
+    global _worker
+    if _worker is None:
+        if not LIVE_VIDEO.is_file():
+            raise HTTPException(503, f"实时视频不存在：{LIVE_VIDEO}")
+        _worker = LiveWorker(LIVE_VIDEO, DET_WEIGHTS, PERSON_WEIGHTS, camera="live", on_event=_on_event,
+                             start_sec=LIVE_START, seg_len=LIVE_LEN)
+        _worker.start()
+    return _worker
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "db": str(DB_PATH), "captures": str(CAPTURES), "events": len(db.list_events(_conn, limit=1))}
+    return {"ok": True, "db": str(DB_PATH), "events": len(db.list_events(_conn, limit=1)),
+            "live_video": LIVE_VIDEO.name, "live_running": bool(_worker and _worker.is_alive())}
 
 
 @app.get("/api/events")
@@ -78,6 +118,48 @@ def get_stats(day: str | None = None):
     return {"items": db.stats(_conn, day=day)}
 
 
+@app.get("/api/live/status")
+def live_status():
+    w = _worker
+    return {"running": bool(w and w.is_alive()),
+            "fps": round(w.fps_real, 1) if w else 0,
+            "events_emitted": w.events_emitted if w else 0}
+
+
+def _placeholder_jpeg() -> bytes:
+    """预热期间先给一张提示图，避免页面一片黑还以为是坏了。"""
+    import cv2
+    import numpy as np
+
+    img = np.full((360, 640, 3), 24, dtype=np.uint8)
+    cv2.putText(img, "warming up ...", (180, 185), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (200, 200, 200), 2)
+    ok, jpg = cv2.imencode(".jpg", img)
+    return jpg.tobytes() if ok else b""
+
+
+def _mjpeg():
+    w = _get_worker()
+    last_id = -1
+    placeholder = _placeholder_jpeg()
+    while True:
+        with w._lock:
+            jpg = w.latest
+            fid = w.latest_id
+        if jpg is not None and fid != last_id:
+            last_id = fid
+            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+        elif jpg is None and placeholder:
+            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + placeholder + b"\r\n"
+            time.sleep(1.0)
+        else:
+            time.sleep(0.005)
+
+
+@app.get("/api/stream")
+def stream():
+    return StreamingResponse(_mjpeg(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
 @app.get("/captures/{name}")
 def get_capture(name: str):
     if "/" in name or "\\" in name or name.startswith("."):
@@ -86,11 +168,6 @@ def get_capture(name: str):
     if not path.is_file():
         raise HTTPException(404, "抓拍图不存在")
     return FileResponse(path)
-
-
-@app.exception_handler(Exception)
-def _unhandled(_, exc):  # pragma: no cover - 兜底
-    return JSONResponse({"error": str(exc)}, status_code=500)
 
 
 if STATIC.is_dir():
