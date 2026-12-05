@@ -61,6 +61,30 @@ python -m pip install lap --no-cache-dir
 
 ## 下一步（对应 P2 第 2、3 步）
 
-- 把 `events.json` 换成 SQLite 表；
-- 用 FastAPI 提供 `/events`、`/events/{id}/status`；
-- 把 `index.html` 换成动态页面（轮询接口、能标记"已处理/误报"）。
+- 把 `events.json` 换成 SQLite 表；  ✅ **已完成**（`app/db.py` + `scripts/import_events.py`）
+- 用 FastAPI 提供 `/events`、`/events/{id}/status`； ✅ **已完成**（`app/api.py`）
+- 把 `index.html` 换成动态页面（轮询接口、能标记"已处理/误报"） ✅ **已完成**（`app/static/index.html`）
+
+## 接口版怎么跑
+
+```powershell
+# 1) 事件导入数据库
+python scripts\import_events.py --json demo\p2_demo\events.json --db demo\p2_demo\app.db --reset
+
+# 2) 启动服务（仓库根目录）
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
+
+# 3) 浏览器打开
+#    http://127.0.0.1:8000/
+```
+
+自测过的接口：
+
+| 接口 | 结果 |
+|---|---|
+| `GET /api/health` | 200，返回库路径与事件数 |
+| `GET /api/events?limit=3` | 200，按 id 倒序 |
+| `POST /api/events/1/status {"status":"handled"}` | 200，落库生效 |
+| `GET /api/stats` | 200，按天+摄像头聚合 |
+| `GET /captures/0001.jpg` | 200，7561 字节 |
+| `GET /` | 200，5032 字节，含事件中心页面 |

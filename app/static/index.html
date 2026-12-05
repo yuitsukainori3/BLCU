@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>筑安慧眼 · 事件中心</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --ink:#1f2933; --muted:#66727e; --red:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:18px 24px 12px; display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; }
+  .stat { color:var(--muted); font-size:13px; }
+  .bar { padding:0 24px 14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  select, button { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  button { cursor:pointer; }
+  button:hover { border-color:#9aa5b1; }
+  .grid { padding:0 24px 32px; display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .card img { width:100%; max-height:260px; object-fit:contain; background:#eef0f3; }
+  .meta { padding:10px 12px; font-size:13px; line-height:1.75; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; background:#ffece8; color:var(--red); }
+  .tag.handled { background:#e8f6ee; color:#1e8449; }
+  .tag.false_positive { background:#eef0f3; color:#5b6770; }
+  .muted { color:var(--muted); }
+  .empty { padding:48px; text-align:center; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>安全帽违规事件</h1>
+  <span class="stat" id="stat">加载中…</span>
+</header>
+<div class="bar">
+  <label>状态
+    <select id="status">
+      <option value="">全部</option>
+      <option value="open">待处理</option>
+      <option value="handled">已处理</option>
+      <option value="false_positive">误报</option>
+    </select>
+  </label>
+  <label>摄像头
+    <select id="camera"><option value="">全部</option></select>
+  </label>
+  <button id="refresh">刷新</button>
+  <span class="muted" id="err"></span>
+</div>
+<div class="grid" id="grid"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let timer = null;
+
+function tagClass(s) { return s === 'handled' ? 'handled' : (s === 'false_positive' ? 'false_positive' : ''); }
+function tagText(s) { return s === 'handled' ? '已处理' : (s === 'false_positive' ? '误报' : '待处理'); }
+
+async function load() {
+  const q = new URLSearchParams();
+  if ($('status').value) q.set('status', $('status').value);
+  if ($('camera').value) q.set('camera', $('camera').value);
+  q.set('limit', '200');
+  try {
+    const res = await fetch('/api/events?' + q.toString());
+    const data = await res.json();
+    render(data.items);
+    $('err').textContent = '';
+    $('stat').textContent = `共 ${data.count} 条 · ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    $('err').textContent = '接口连接失败：' + e;
+  }
+}
+
+function render(items) {
+  const grid = $('grid');
+  const cams = new Set([...$('camera').options].map(o => o.value));
+  grid.innerHTML = '';
+  if (!items.length) { grid.innerHTML = '<div class="empty">没有事件</div>'; return; }
+  for (const ev of items) {
+    if (ev.camera && !cams.has(ev.camera)) {
+      const o = document.createElement('option'); o.value = ev.camera; o.textContent = ev.camera; $('camera').appendChild(o);
+    }
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <img src="/captures/${ev.capture.split('/').pop()}" alt="event ${ev.id}" loading="lazy">
+      <div class="meta">
+        <div class="row"><b>#${ev.id}</b><span class="tag ${tagClass(ev.status)}" id="tag-${ev.id}">${tagText(ev.status)}</span></div>
+        <div class="muted">摄像头 ${ev.camera} · 轨迹 ${ev.track_id}</div>
+        <div class="muted">${Number(ev.start_sec).toFixed(2)}s — ${Number(ev.end_sec).toFixed(2)}s · 判定比例 ${(ev.ratio * 100).toFixed(0)}%</div>
+        <div class="row" style="margin-top:6px">
+          <button data-id="${ev.id}" data-s="handled">已处理</button>
+          <button data-id="${ev.id}" data-s="false_positive">误报</button>
+        </div>
+      </div>`;
+    grid.appendChild(card);
+  }
+  grid.querySelectorAll('button[data-id]').forEach(btn => {
+    btn.onclick = () => setStatus(btn.dataset.id, btn.dataset.s);
+  });
+}
+
+async function setStatus(id, status) {
+  const res = await fetch(`/api/events/${id}/status`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status })
+  });
+  if (res.ok) {
+    const tag = $('tag-' + id);
+    tag.className = 'tag ' + tagClass(status);
+    tag.textContent = tagText(status);
+  }
+}
+
+$('status').onchange = load;
+$('camera').onchange = load;
+$('refresh').onclick = load;
+load();
+timer = setInterval(load, 3000);
+</script>
+</body>
+</html>

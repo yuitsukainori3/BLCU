@@ -69,3 +69,10 @@ Thumbs.db
 
 # 组员解压的标注包（图片不进仓库）
 0make_dataset/moira_train_150/
+
+# 本地事件库（可由 import_events.py 重建）
+demo/p2_demo/app.db
+*.db-journal
+
+# pip 临时目录（安装残留）
+piptemp/
