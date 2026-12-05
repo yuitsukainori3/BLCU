@@ -79,3 +79,6 @@ piptemp/
 
 # 离线演示包（由 export_static_demo.py 生成）
 demo/offline/
+
+# UI 开发包（由 make_uikit.py 生成）
+demo/uikit/
