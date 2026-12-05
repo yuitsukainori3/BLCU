@@ -140,6 +140,8 @@ def main(argv=None) -> int:
     p.add_argument("--out", type=Path, default=ROOT / "demo" / "p2_demo")
     p.add_argument("--camera", default="cam1")
     p.add_argument("--no-html", action="store_true")
+    p.add_argument("--tracker", choices=["auto", "bytetrack", "simple"], default="auto",
+                   help="auto = 装了 lap 就用 ByteTrack，否则退回简易 IoU 跟踪")
     p.add_argument("--quiet", action="store_true")
     args = p.parse_args(argv)
 
@@ -162,6 +164,16 @@ def main(argv=None) -> int:
     person = YOLO(str(PERSON_WEIGHTS))
     det = YOLO(str(DET_WEIGHTS))
     tracker = SimpleTracker()
+
+    # ByteTrack 需要 lap；装上了就用真的，没装就退回简易 IoU 跟踪
+    use_bytetrack = args.tracker == "bytetrack"
+    if args.tracker == "auto":
+        try:
+            import lap  # noqa: F401
+            use_bytetrack = True
+        except ImportError:
+            use_bytetrack = False
+    print(f"  跟踪器：{'ByteTrack' if use_bytetrack else 'SimpleTracker（简易 IoU，未装 lap）'}")
 
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
@@ -189,14 +201,24 @@ def main(argv=None) -> int:
             break
         t0 = time.perf_counter()
 
-        # --- 人：检测 + 简易 IoU 跟踪 ---
-        rp = person.predict(frame, imgsz=PERSON_IMGSZ, conf=PERSON_CONF, classes=[0],
-                            device=DEVICE, verbose=False)[0]
-        pboxes = rp.boxes.xyxy.cpu().numpy().astype(float) if len(rp.boxes) else np.zeros((0, 4))
+        # --- 人：跟踪 ---
+        if use_bytetrack:
+            rp = person.track(frame, persist=True, tracker="bytetrack.yaml", classes=[0],
+                              conf=PERSON_CONF, imgsz=PERSON_IMGSZ, device=DEVICE, verbose=False)[0]
+            pboxes = rp.boxes.xyxy.cpu().numpy().astype(float) if len(rp.boxes) else np.zeros((0, 4))
+            if rp.boxes.id is None:
+                pboxes, pids = np.zeros((0, 4)), []
+            else:
+                pids = rp.boxes.id.int().tolist()
+        else:
+            rp = person.predict(frame, imgsz=PERSON_IMGSZ, conf=PERSON_CONF, classes=[0],
+                                device=DEVICE, verbose=False)[0]
+            pboxes = rp.boxes.xyxy.cpu().numpy().astype(float) if len(rp.boxes) else np.zeros((0, 4))
+            pids = tracker.update(pboxes, frame_idx)
         if len(pboxes):
             keep = (pboxes[:, 3] - pboxes[:, 1]) >= MIN_PERSON_H_RATIO * frame.shape[0]
             pboxes = pboxes[keep]
-        pids = tracker.update(pboxes, frame_idx)
+            pids = [p for p, k in zip(pids, keep) if k]
 
         # --- 头/帽：检测 ---
         rd = det.predict(frame, imgsz=IMGSZ, conf=CONF, device=DEVICE, verbose=False)[0]

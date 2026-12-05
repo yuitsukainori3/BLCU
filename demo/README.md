@@ -24,9 +24,10 @@ python scripts\p2_events.py --video "F:\qq\public_stock\Commons_Moira_Close_cons
 | 项 | 数值 |
 |---|---|
 | 片段 | Moira 512—540 秒（28 秒，839 帧） |
-| 跟踪到的人 | 48 |
-| 事件 | 9 条 |
-| 耗时 | 47.6 ms/帧（约 21 fps） |
+| 跟踪器 | **ByteTrack**（`lap 0.5.14` 已装） |
+| 跟踪到的人 | 37（简易 IoU 跟踪器同一片段是 48，说明 ByteTrack 合并得更好） |
+| 事件 | 8 条 |
+| 耗时 | 54.4 ms/帧（约 18 fps） |
 
 ## 判定参数（写死）
 
@@ -38,13 +39,25 @@ python scripts\p2_events.py --video "F:\qq\public_stock\Commons_Moira_Close_cons
 | 最小人体高度 | 画面高度的 8%（过滤远处的杂物） |
 | 抓拍外扩 | person 框 25% |
 
+## 跟踪器：ByteTrack
+
+默认用 `ultralytics` 的 ByteTrack（`--tracker auto`）。它依赖 `lap` 包，**本机已装**（`lap 0.5.14`）。
+
+在其他机器上装的时候，如果 `pip install lap` 报 `Permission denied`，是临时目录的权限问题，改一下临时目录即可：
+
+```powershell
+$env:TMP="C:\pip-temp"; $env:TEMP=$env:TMP   # 换一个普通目录（先建好）
+python -m pip install lap --no-cache-dir
+```
+
+没装 `lap` 时脚本会自动退回内置的 `SimpleTracker`（贪心 IoU 匹配），并在启动时打印"跟踪器：SimpleTracker"——能跑，但轨迹容易断。
+
 ## 已知限制（别当成最终效果）
 
-1. **跟踪器是简化的 IoU 匹配**，不是 ByteTrack。原因：ByteTrack 依赖 `lap` 包，当前环境装不上。
-   正式版请 `pip install lap` 后换成 `model.track(tracker="bytetrack.yaml")`。
-2. **事件里有误报**：模型在真实视频上召回只有 ~55%、误检 0.28/帧，所以 demo 只能证明**链路通**，
+1. **事件里有误报**：模型在真实视频上召回只有 ~55%、误检 0.28/帧，所以 demo 只能证明**链路通**，
    不能证明**准**。抓拍图可以人工核对哪条是误报。
-3. 抓拍图大小随人远近变化（远处的人只有 100 px 宽），这是正常的。
+2. 抓拍图大小随人远近变化（远处的人只有 100 px 宽），这是正常的。
+3. 冷却按 track 计算，同一个人走开再回来会算新轨迹（可能再报一次）。
 
 ## 下一步（对应 P2 第 2、3 步）
 
