@@ -18,12 +18,11 @@
           padding: 8px 10px; display: flex; gap: 10px; box-shadow: var(--shadow); }
   .item img { width: 76px; height: 126px; object-fit: cover; border-radius: 6px; background: var(--gray-bg); flex: none; }
   .item .t { font-size: 13px; line-height: 1.7; min-width: 0; }
-  .legend { margin-top: 12px; display: flex; gap: 20px; flex-wrap: wrap; align-items: center;
-            padding: 10px 14px; background: var(--panel); border: 1px solid var(--line);
-            border-radius: 10px; font-size: 13px; color: var(--muted); box-shadow: var(--shadow); }
-  .legend i { display: inline-block; width: 16px; height: 11px; border: 2px solid; border-radius: 2px;
-              margin-right: 7px; vertical-align: -1px; }
-  .legend .hint { margin-left: auto; }
+  .legend { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 12px;
+            padding: 4px 10px; border-radius: 8px; background: rgba(0, 0, 0, .55);
+            color: #f0f0f0; font-size: 12px; line-height: 1.6; backdrop-filter: blur(2px); }
+  .legend i { display: inline-block; width: 12px; height: 8px; border: 2px solid; border-radius: 2px;
+              margin-right: 4px; vertical-align: 1px; }
 </style>
 </head>
 <body data-page="live">
@@ -33,12 +32,11 @@
   <div class="stage">
     <span class="badge" id="badge">连接中…</span>
     <img id="stream" src="/api/stream" alt="实时画面">
-  </div>
-  <div class="legend">
-    <span><i style="border-color:#969696"></i>灰框：画面中的人</span>
-    <span><i style="border-color:#ff3b30"></i>红框：<b>没戴</b>安全帽</span>
-    <span><i style="border-color:#00dc00"></i>绿框：<b>戴了</b>安全帽</span>
-    <span class="hint">框只画在「人身上」——背景里的杂物已被过滤</span>
+    <div class="legend" title="框只画在「人身上」，背景里的杂物已被过滤">
+      <span><i style="border-color:#969696"></i>人</span>
+      <span><i style="border-color:#ff3b30"></i>没戴帽</span>
+      <span><i style="border-color:#00dc00"></i>戴了帽</span>
+    </div>
   </div>
   <div class="side">
     <h2>最新违规事件</h2>
