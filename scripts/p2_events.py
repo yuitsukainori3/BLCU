@@ -147,6 +147,10 @@ def main(argv=None) -> int:
     p.add_argument("--camera", default="cam1")
     p.add_argument("--roi", type=Path, default=None,
                    help="ROI 文件（JSON）；给了就只报中心落在多边形内的人")
+    p.add_argument("--head-conf", type=float, default=CONF,
+                   help="头/帽检测的置信度阈值（默认 0.25；调高可压掉低置信误报，但会掉召回）")
+    p.add_argument("--dedupe-iou", type=float, default=DEDUPE_IOU,
+                   help="跨轨迹去重的 IoU 阈值（默认 0.3；调低更容易合并同一个人）")
     p.add_argument("--no-html", action="store_true")
     p.add_argument("--tracker", choices=["auto", "bytetrack", "simple"], default="auto",
                    help="auto = 装了 lap 就用 ByteTrack，否则退回简易 IoU 跟踪")
@@ -202,7 +206,7 @@ def main(argv=None) -> int:
     cap.set(cv2.CAP_PROP_POS_FRAMES, f_start)
 
     cooldown_frames = int(COOLDOWN_SEC * fps)
-    deduper = EventDeduper(dedupe_sec=DEDUPE_SEC, iou_thr=DEDUPE_IOU, fps=fps)
+    deduper = EventDeduper(dedupe_sec=DEDUPE_SEC, iou_thr=args.dedupe_iou, fps=fps)
     states: dict[int, deque] = {}
     last_event: dict[int, int] = {}
     events: list[dict] = []
@@ -244,7 +248,7 @@ def main(argv=None) -> int:
             pids = [p for p, k in zip(pids, keep) if k]
 
         # --- 头/帽：检测 ---
-        rd = det.predict(frame, imgsz=IMGSZ, conf=CONF, device=DEVICE, verbose=False)[0]
+        rd = det.predict(frame, imgsz=IMGSZ, conf=args.head_conf, device=DEVICE, verbose=False)[0]
         hboxes = rd.boxes.xyxy.cpu().numpy().astype(float) if len(rd.boxes) else np.zeros((0, 4))
         hcls = rd.boxes.cls.cpu().numpy().astype(int) if len(rd.boxes) else np.zeros(0, int)
 
