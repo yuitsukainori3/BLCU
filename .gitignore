@@ -91,3 +91,6 @@ demo/UI优化包/
 
 # demo 样例视频（唯一的视频例外）
 !demo/sample/*.mp4
+
+# 事件级评测的运行时产物（可重新生成）
+demo/eval_clip/
