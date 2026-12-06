@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT))
 from _ui import die, echo_config, progress, require_torch  # noqa: E402
+from app.evt import EventDeduper, capture_region  # noqa: E402
 from app.roi import allowed as roi_allowed  # noqa: E402
 from app.roi import load as roi_load  # noqa: E402
 
@@ -53,6 +54,8 @@ WINDOW = 15                 # 判定窗口（帧）
 VIOLATION_RATIO = 0.60      # 窗口内「没戴」比例
 COOLDOWN_SEC = 30.0         # 同一 track 冷却
 CAPTURE_PAD = 0.25          # 抓拍外扩比例
+DEDUPE_SEC = 30.0           # 跨轨迹去重的时间窗（秒）
+DEDUPE_IOU = 0.3            # 两个人框重叠多少算同一个人
 MIN_TRACK_FRAMES = 15       # 轨迹至少出现这么久才判（防一闪而过）
 MIN_PERSON_H_RATIO = 0.08   # 人体框高度至少占画面 8%，太小的不算（避免把远处杂物当人）
 # ============================================================
@@ -199,6 +202,7 @@ def main(argv=None) -> int:
     cap.set(cv2.CAP_PROP_POS_FRAMES, f_start)
 
     cooldown_frames = int(COOLDOWN_SEC * fps)
+    deduper = EventDeduper(dedupe_sec=DEDUPE_SEC, iou_thr=DEDUPE_IOU, fps=fps)
     states: dict[int, deque] = {}
     last_event: dict[int, int] = {}
     events: list[dict] = []
@@ -264,11 +268,17 @@ def main(argv=None) -> int:
             if (len(dq) >= WINDOW and statistics.mean(dq) >= VIOLATION_RATIO
                     and frame_idx - last_event.get(pid, -10 ** 9) > cooldown_frames
                     and pid in seen_tracks):
-                eid = len(events) + 1
                 x1, y1, x2, y2 = pboxes[i]
-                pw, ph = x2 - x1, y2 - y1
-                cx1 = int(max(0, x1 - pw * CAPTURE_PAD)); cy1 = int(max(0, y1 - ph * CAPTURE_PAD))
-                cx2 = int(min(frame.shape[1], x2 + pw * CAPTURE_PAD)); cy2 = int(min(frame.shape[0], y2 + ph * CAPTURE_PAD))
+                hh, ww = frame.shape[:2]
+                bbox = [x1 / ww, y1 / hh, x2 / ww, y2 / hh]
+                # 跨轨迹去重：同一个人换了 track_id 也只报一次
+                if deduper.is_duplicate(frame_idx, bbox):
+                    last_event[pid] = frame_idx
+                    continue
+                deduper.add(frame_idx, bbox)
+                eid = len(events) + 1
+                head_boxes = [hboxes[j] for j in idxs]
+                cx1, cy1, cx2, cy2 = capture_region(pboxes[i], head_boxes, frame.shape, CAPTURE_PAD)
                 cap_name = f"captures/{eid:04d}.jpg"
                 cv2.imwrite(str(out / cap_name), frame[cy1:cy2, cx1:cx2])
                 events.append({
@@ -278,6 +288,7 @@ def main(argv=None) -> int:
                     "end_sec": round(frame_idx / fps, 2),
                     "ratio": round(float(statistics.mean(dq)), 2),
                     "capture": cap_name, "status": "open",
+                    "bbox": [round(v, 4) for v in bbox],
                 })
                 last_event[pid] = frame_idx
 

@@ -30,6 +30,9 @@ CONF = 0.25
 PERSON_CONF = 0.30
 
 
+from .evt import EventDeduper, capture_region
+
+
 def iou_mat(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     if len(a) == 0 or len(b) == 0:
         return np.zeros((len(a), len(b)))
@@ -54,6 +57,7 @@ class LiveWorker(threading.Thread):
         self.start_sec = float(start_sec)
         self.seg_len = float(seg_len)
         self.roi: dict = {"cameras": {}}      # 由 API 更新，判定前按 ROI 过滤
+        self._deduper = EventDeduper(dedupe_sec=30.0, iou_thr=0.3, fps=30.0)
 
         self.latest: bytes | None = None
         self.latest_id = 0
@@ -94,6 +98,7 @@ class LiveWorker(threading.Thread):
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         cooldown = int(COOLDOWN_SEC * fps)
+        self._deduper = EventDeduper(dedupe_sec=30.0, iou_thr=0.3, fps=fps)
         start_f = int(self.start_sec * fps)
         end_f = start_f + int(self.seg_len * fps) if self.seg_len > 0 else total
         cap.set(cv2.CAP_PROP_POS_FRAMES, start_f)
@@ -153,9 +158,16 @@ class LiveWorker(threading.Thread):
                         dq.append(1 if (hcls[idxs] == 0).any() else 0)
                     if (len(dq) >= WINDOW and float(np.mean(dq)) >= VIOLATION_RATIO
                             and frame_idx - self._last.get(pid, -10 ** 9) > cooldown):
+                        x1, y1, x2, y2 = pboxes[i]
+                        hh, ww = frame.shape[:2]
+                        bbox = [x1 / ww, y1 / hh, x2 / ww, y2 / hh]
                         self._last[pid] = frame_idx
+                        if self._deduper.is_duplicate(frame_idx, bbox):
+                            continue
+                        self._deduper.add(frame_idx, bbox)
                         self.events_emitted += 1
-                        self._emit(frame, pboxes[i], pids[i], frame_idx, fps, float(np.mean(dq)))
+                        head_boxes = [hboxes[j] for j in idxs] if len(idxs) else []
+                        self._emit(frame, pboxes[i], head_boxes, pids[i], frame_idx, fps, float(np.mean(dq)))
 
                 # 画框
                 for b in pboxes:
@@ -177,18 +189,18 @@ class LiveWorker(threading.Thread):
         finally:
             cap.release()
 
-    def _emit(self, frame, pbox, pid, frame_idx, fps, ratio):
+    def _emit(self, frame, pbox, head_boxes, pid, frame_idx, fps, ratio):
         if self.on_event is None:
             return
+        hh, ww = frame.shape[:2]
+        cx1, cy1, cx2, cy2 = capture_region(pbox, head_boxes, frame.shape, CAPTURE_PAD)
         x1, y1, x2, y2 = pbox
-        pw, ph = x2 - x1, y2 - y1
-        cx1 = int(max(0, x1 - pw * CAPTURE_PAD)); cy1 = int(max(0, y1 - ph * CAPTURE_PAD))
-        cx2 = int(min(frame.shape[1], x2 + pw * CAPTURE_PAD)); cy2 = int(min(frame.shape[0], y2 + ph * CAPTURE_PAD))
         self.on_event({
             "camera": self.camera, "track_id": int(pid),
             "start_frame": int(frame_idx - WINDOW + 1), "end_frame": int(frame_idx),
             "start_sec": round((frame_idx - WINDOW + 1) / fps, 2), "end_sec": round(frame_idx / fps, 2),
             "ratio": round(ratio, 2), "status": "open",
+            "bbox": [round(x1 / ww, 4), round(y1 / hh, 4), round(x2 / ww, 4), round(y2 / hh, 4)],
         }, frame[cy1:cy2, cx1:cx2])
 
     def set_roi(self, data: dict) -> None:
