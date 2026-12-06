@@ -29,9 +29,9 @@ MOCK = r'''# -*- coding: utf-8 -*-
 
 它做的事：
 - 把 ui/ 目录当成网站根目录（改完刷新即可看到）；
-- /api/events、/api/stats、/api/live/status 返回 data/ 里的假数据；
+- /api/events、/api/stats、/api/live/status、/api/rois 返回假数据；
 - 标记"已处理/误报"只改内存，重启恢复；
-- /api/stream 用 data/captures 里的图片循环播放，模拟实时画面。
+- /api/stream 播放 data/frame.jpg（整帧画面），没有就循环播放抓拍图。
 """
 
 import json
@@ -47,6 +47,8 @@ UI = ROOT / "ui"
 DATA = ROOT / "data"
 EVENTS = json.loads((DATA / "events.json").read_text(encoding="utf-8"))
 CAPTURES = sorted((DATA / "captures").glob("*.jpg"))
+FRAME = DATA / "frame.jpg"     # 整帧画面（给 ROI 页面画多边形用）
+ROIS = {}                      # 假数据：内存里的 ROI 配置
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -106,6 +108,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/live/status":
             return self._json({"running": True, "fps": 15.2, "events_emitted": 3})
 
+        if p == "/api/rois":
+            return self._json({"cameras": ROIS})
+
         if p == "/api/stream":
             return self._stream()
 
@@ -130,17 +135,48 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not found"}, 404)
         return self._json({"error": "not found"}, 404)
 
-    # ---------- 假视频流：循环播放抓拍图 ----------
+    # ---------- PUT：保存 ROI ----------
+    def do_PUT(self):
+        u = urllib.parse.urlparse(self.path)
+        parts = u.path.strip("/").split("/")
+        if len(parts) == 3 and parts[:2] == ["api", "rois"]:
+            cam = urllib.parse.unquote(parts[2])
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            pts = body.get("points") or []
+            if len(pts) < 3:
+                return self._json({"detail": "多边形至少需要 3 个点"}, 400)
+            ROIS[cam] = {"enabled": bool(body.get("enabled", True)), "points": pts}
+            return self._json({"ok": True, "camera": cam, "points": len(pts),
+                               "enabled": ROIS[cam]["enabled"]})
+        return self._json({"error": "not found"}, 404)
+
+    # ---------- DELETE：关闭 ROI ----------
+    def do_DELETE(self):
+        u = urllib.parse.urlparse(self.path)
+        parts = u.path.strip("/").split("/")
+        if len(parts) == 3 and parts[:2] == ["api", "rois"]:
+            cam = urllib.parse.unquote(parts[2])
+            if cam in ROIS:
+                del ROIS[cam]
+                return self._json({"ok": True, "camera": cam})
+            return self._json({"error": "该摄像头没有配置 ROI"}, 404)
+        return self._json({"error": "not found"}, 404)
+
+    # ---------- 假视频流 ----------
     def _stream(self):
-        if not CAPTURES:
-            return self._send(503, b"no captures", "text/plain")
+        if not CAPTURES and not FRAME.exists():
+            return self._send(503, b"no frames", "text/plain")
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.end_headers()
         try:
             i = 0
             while True:
-                jpg = CAPTURES[i % len(CAPTURES)].read_bytes()
+                if FRAME.exists():          # 有整帧就播整帧，ROI 页面画多边形更自然
+                    jpg = FRAME.read_bytes()
+                else:
+                    jpg = CAPTURES[i % len(CAPTURES)].read_bytes()
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n")
                 self.wfile.flush()
                 i += 1
@@ -175,7 +211,7 @@ import re
 from pathlib import Path
 
 ALLOWED = {"index.html", "live.html", "stats.html", "roi.html", "theme.css", "nav.js"}
-PAGES = ["index.html", "live.html", "stats.html"]
+PAGES = ["index.html", "live.html", "stats.html", "roi.html"]
 NAV_LABELS = ["事件中心", "实时监控", "统计"]
 CSS_VARS = ["--bg", "--panel", "--line", "--ink", "--muted", "--red", "--green"]
 EXTERNAL = re.compile(r"(?:src|href)\s*=\s*[\"'](https?:)?//", re.I)
@@ -287,6 +323,7 @@ uikit/
 │  ├─ index.html    事件中心
 │  ├─ live.html     实时监控
 │  ├─ stats.html    统计
+│  ├─ roi.html      工地范围（画多边形）
 │  ├─ theme.css     白天/黑夜两套变量
 │  └─ nav.js        三页共用顶栏 + 主题切换
 └─ data/            40 条假事件 + 40 张抓拍
@@ -371,6 +408,7 @@ uikit/
 │  ├─ index.html    事件中心
 │  ├─ live.html     实时监控（含颜色图例）
 │  ├─ stats.html    统计
+│  ├─ roi.html      工地范围（画多边形）
 │  ├─ theme.css     白天/黑夜两套配色（改色值就改这里）
 │  └─ nav.js        三个页面共用的顶栏
 └─ data/            假数据：events.json + 12 张抓拍图
@@ -419,6 +457,7 @@ def main(argv=None) -> int:
     p.add_argument("--captures", type=Path, default=ROOT / "demo" / "p2_demo" / "captures")
     p.add_argument("--max-events", type=int, default=40)
     p.add_argument("--max-captures", type=int, default=12)
+    p.add_argument("--frame", type=Path, default=None, help="整帧画面（默认从 demo/sample 抽第一帧）")
     args = p.parse_args(argv)
 
     out = args.out.expanduser().resolve()
@@ -455,6 +494,25 @@ def main(argv=None) -> int:
         name = Path(e["capture"]).name
         shutil.copy2(args.captures / name, out / "data" / "captures" / name)
         copied += 1
+
+    # 2.5) 整帧画面：给 ROI 页面画多边形用（有 --frame 就用它，否则从样例视频抽第一帧）
+    frame_out = out / "data" / "frame.jpg"
+    try:
+        if args.frame and args.frame.is_file():
+            shutil.copy2(args.frame, frame_out)
+        else:
+            sample = ROOT / "demo" / "sample" / "moira_8s_540p.mp4"
+            if sample.is_file():
+                import cv2
+                cap = cv2.VideoCapture(str(sample))
+                ok, first = cap.read()
+                cap.release()
+                if ok:
+                    cv2.imwrite(str(frame_out), first)
+        if frame_out.exists():
+            print(f"  整帧画面：{frame_out.name}（ROI 页面用）")
+    except Exception as exc:      # 没有 cv2 也不影响生成 UI 包
+        print(f"  [提示] 没生成整帧画面：{exc}")
 
     # 3) 服务器、自检与说明（README = 使用说明 + 交接说明，后者直接引用 docs/，避免两处维护）
     (out / "mock_server.py").write_text(MOCK, encoding="utf-8")
