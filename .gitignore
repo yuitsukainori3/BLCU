@@ -94,3 +94,6 @@ demo/UI优化包/
 
 # 事件级评测的运行时产物（可重新生成）
 demo/eval_clip/
+
+# ROI 配置（运行时生成）
+demo/p2_demo/rois.json

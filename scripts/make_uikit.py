@@ -174,7 +174,7 @@ import json
 import re
 from pathlib import Path
 
-ALLOWED = {"index.html", "live.html", "stats.html", "theme.css", "nav.js"}
+ALLOWED = {"index.html", "live.html", "stats.html", "roi.html", "theme.css", "nav.js"}
 PAGES = ["index.html", "live.html", "stats.html"]
 NAV_LABELS = ["事件中心", "实时监控", "统计"]
 CSS_VARS = ["--bg", "--panel", "--line", "--ink", "--muted", "--red", "--green"]
@@ -304,7 +304,7 @@ uikit/
 
 ## 3. 必须遵守的约束
 
-1. **只允许 5 个文件**：`index.html`、`live.html`、`stats.html`、`theme.css`、`nav.js`；
+1. **只允许 6 个文件**：`index.html`、`live.html`、`stats.html`、`roi.html`、`theme.css`、`nav.js`；
 2. **不许改接口**：`/api/events`、`/api/events/{id}/status`、`/api/stats`、`/api/live/status`、`/api/stream`、`/captures/`；
 3. **不许改字段名**：`id / camera / track_id / start_sec / end_sec / ratio / capture / status`；
 4. **不许引外部资源**（CDN、字体库、图表库）——答辩机器可能断网；

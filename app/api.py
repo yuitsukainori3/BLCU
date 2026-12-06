@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db
+from . import db, roi
 from .live import LiveWorker
 from .paths import resolve_det_weights, resolve_person_weights
 
@@ -63,11 +63,19 @@ app = FastAPI(title="筑安慧眼 · 事件服务", version="0.2.0")
 _conn = db.connect(DB_PATH)
 CAPTURES.mkdir(parents=True, exist_ok=True)
 
+ROI_PATH = Path(os.environ.get("P2_ROIS", ROOT / "demo" / "p2_demo" / "rois.json"))
+ROI_DATA = roi.load(ROI_PATH)
+
 _worker: LiveWorker | None = None
 
 
 class StatusBody(BaseModel):
     status: str
+
+
+class RoiBody(BaseModel):
+    points: list[list[float]]
+    enabled: bool = True
 
 
 def _on_event(ev: dict, crop) -> None:
@@ -88,6 +96,7 @@ def _get_worker() -> LiveWorker:
             raise HTTPException(503, f"实时视频不存在：{LIVE_VIDEO}")
         _worker = LiveWorker(LIVE_VIDEO, DET_WEIGHTS, PERSON_WEIGHTS, camera="live", on_event=_on_event,
                              start_sec=LIVE_START, seg_len=LIVE_LEN)
+        _worker.set_roi(ROI_DATA)
         _worker.start()
     return _worker
 
@@ -127,6 +136,42 @@ def set_status(event_id: int, body: StatusBody):
 @app.get("/api/stats")
 def get_stats(day: str | None = None):
     return {"items": db.stats(_conn, day=day)}
+
+
+# ---------------- ROI（工地范围） ----------------
+
+@app.get("/api/rois")
+def get_rois():
+    return ROI_DATA
+
+
+@app.put("/api/rois/{camera}")
+def put_roi(camera: str, body: RoiBody):
+    pts = body.points
+    if len(pts) < 3:
+        raise HTTPException(400, "多边形至少需要 3 个点")
+    for p in pts:
+        if len(p) != 2 or not all(0.0 <= float(v) <= 1.0 for v in p):
+            raise HTTPException(400, "坐标必须是 0—1 归一化的 [x, y]")
+    ROI_DATA.setdefault("cameras", {})[camera] = {
+        "enabled": bool(body.enabled),
+        "points": [[float(x), float(y)] for x, y in pts],
+    }
+    roi.save(ROI_DATA, ROI_PATH)
+    if _worker is not None:
+        _worker.set_roi(ROI_DATA)
+    return {"ok": True, "camera": camera, "points": len(pts), "enabled": body.enabled}
+
+
+@app.delete("/api/rois/{camera}")
+def delete_roi(camera: str):
+    if camera not in ROI_DATA.get("cameras", {}):
+        raise HTTPException(404, "该摄像头没有配置 ROI")
+    del ROI_DATA["cameras"][camera]
+    roi.save(ROI_DATA, ROI_PATH)
+    if _worker is not None:
+        _worker.set_roi(ROI_DATA)
+    return {"ok": True, "camera": camera}
 
 
 @app.get("/api/live/status")

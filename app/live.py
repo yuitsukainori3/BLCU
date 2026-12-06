@@ -53,6 +53,7 @@ class LiveWorker(threading.Thread):
         self.on_event = on_event
         self.start_sec = float(start_sec)
         self.seg_len = float(seg_len)
+        self.roi: dict = {"cameras": {}}      # 由 API 更新，判定前按 ROI 过滤
 
         self.latest: bytes | None = None
         self.latest_id = 0
@@ -121,6 +122,18 @@ class LiveWorker(threading.Thread):
                     keep = (pboxes[:, 3] - pboxes[:, 1]) >= MIN_PERSON_H_RATIO * frame.shape[0]
                     pboxes = pboxes[keep]
                     pids = [p for p, k in zip(pids, keep) if k]
+                # ROI：只保留中心落在工地多边形内的人（挡掉马路上的路人）
+                if len(pboxes) and self.roi.get("cameras"):
+                    from .roi import allowed
+
+                    h_img, w_img = frame.shape[:2]
+                    keep = []
+                    for b in pboxes:
+                        cx = (b[0] + b[2]) / 2 / w_img
+                        cy = (b[1] + b[3]) / 2 / h_img
+                        keep.append(allowed(self.roi, self.camera, cx, cy))
+                    pboxes = pboxes[keep]
+                    pids = [p for p, k in zip(pids, keep) if k]
 
                 # head/helmet
                 rd = self._det.predict(frame, imgsz=IMGSZ, conf=CONF, device=self.device, verbose=False)[0]
@@ -177,6 +190,10 @@ class LiveWorker(threading.Thread):
             "start_sec": round((frame_idx - WINDOW + 1) / fps, 2), "end_sec": round(frame_idx / fps, 2),
             "ratio": round(ratio, 2), "status": "open",
         }, frame[cy1:cy2, cx1:cx2])
+
+    def set_roi(self, data: dict) -> None:
+        """由 API 调用：更新工地范围。传空字典等于关闭过滤。"""
+        self.roi = data if isinstance(data, dict) and data.get("cameras") else {"cameras": {}}
 
     def stop(self):
         self._running = False

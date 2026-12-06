@@ -35,7 +35,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
 from _ui import die, echo_config, progress, require_torch  # noqa: E402
+from app.roi import allowed as roi_allowed  # noqa: E402
+from app.roi import load as roi_load  # noqa: E402
 
 # ==================== 判定参数（写死，不中途改） ====================
 DET_WEIGHTS = ROOT / "artifacts" / "weights" / "helmet_v0.1.0.pt"
@@ -139,6 +142,8 @@ def main(argv=None) -> int:
     p.add_argument("--max-frames", type=int, default=0)
     p.add_argument("--out", type=Path, default=ROOT / "demo" / "p2_demo")
     p.add_argument("--camera", default="cam1")
+    p.add_argument("--roi", type=Path, default=None,
+                   help="ROI 文件（JSON）；给了就只报中心落在多边形内的人")
     p.add_argument("--no-html", action="store_true")
     p.add_argument("--tracker", choices=["auto", "bytetrack", "simple"], default="auto",
                    help="auto = 装了 lap 就用 ByteTrack，否则退回简易 IoU 跟踪")
@@ -150,6 +155,13 @@ def main(argv=None) -> int:
         die(f"视频不存在：{video}")
     out = args.out.expanduser().resolve()
     (out / "captures").mkdir(parents=True, exist_ok=True)
+    roi_data = roi_load(args.roi.expanduser().resolve()) if args.roi else {"cameras": {}}
+    if roi_data.get("cameras"):
+        cam = roi_data["cameras"].get(args.camera)
+        if cam and cam.get("enabled"):
+            print(f"  ROI：已启用（{len(cam.get('points', []))} 个点）")
+        else:
+            print(f"  ROI：文件里没有启用的 {args.camera} 配置，按不过滤处理")
 
     echo_config("P2 Demo · 事件提取", [
         ("视频", video.name),
@@ -217,6 +229,13 @@ def main(argv=None) -> int:
             pids = tracker.update(pboxes, frame_idx)
         if len(pboxes):
             keep = (pboxes[:, 3] - pboxes[:, 1]) >= MIN_PERSON_H_RATIO * frame.shape[0]
+            pboxes = pboxes[keep]
+            pids = [p for p, k in zip(pids, keep) if k]
+        # --- ROI：只保留中心落在工地多边形内的人 ---
+        if len(pboxes) and roi_data.get("cameras"):
+            h_img, w_img = frame.shape[:2]
+            keep = [roi_allowed(roi_data, args.camera, (b[0] + b[2]) / 2 / w_img, (b[1] + b[3]) / 2 / h_img)
+                    for b in pboxes]
             pboxes = pboxes[keep]
             pids = [p for p, k in zip(pids, keep) if k]
 
