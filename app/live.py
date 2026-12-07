@@ -57,6 +57,9 @@ class LiveWorker(threading.Thread):
         self.start_sec = float(start_sec)
         self.seg_len = float(seg_len)
         self.roi: dict = {"cameras": {}}      # 由 API 更新，判定前按 ROI 过滤
+        self.conf = CONF                      # 可由设置页调整
+        self.cooldown_sec = COOLDOWN_SEC
+        self.min_person_h = MIN_PERSON_H_RATIO
         self._deduper = EventDeduper(dedupe_sec=30.0, iou_thr=0.3, fps=30.0)
 
         self.latest: bytes | None = None
@@ -97,7 +100,7 @@ class LiveWorker(threading.Thread):
         cap = cv2.VideoCapture(str(self.video))
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        cooldown = int(COOLDOWN_SEC * fps)
+        cooldown = int(self.cooldown_sec * fps)
         self._deduper = EventDeduper(dedupe_sec=30.0, iou_thr=0.3, fps=fps)
         start_f = int(self.start_sec * fps)
         end_f = start_f + int(self.seg_len * fps) if self.seg_len > 0 else total
@@ -124,7 +127,7 @@ class LiveWorker(threading.Thread):
                     pboxes = rp.boxes.xyxy.cpu().numpy().astype(float)
                     pids = rp.boxes.id.int().tolist()
                 if len(pboxes):
-                    keep = (pboxes[:, 3] - pboxes[:, 1]) >= MIN_PERSON_H_RATIO * frame.shape[0]
+                    keep = (pboxes[:, 3] - pboxes[:, 1]) >= self.min_person_h * frame.shape[0]
                     pboxes = pboxes[keep]
                     pids = [p for p, k in zip(pids, keep) if k]
                 # ROI：只保留中心落在工地多边形内的人（挡掉马路上的路人）
@@ -141,7 +144,7 @@ class LiveWorker(threading.Thread):
                     pids = [p for p, k in zip(pids, keep) if k]
 
                 # head/helmet
-                rd = self._det.predict(frame, imgsz=IMGSZ, conf=CONF, device=self.device, verbose=False)[0]
+                rd = self._det.predict(frame, imgsz=IMGSZ, conf=self.conf, device=self.device, verbose=False)[0]
                 hboxes = rd.boxes.xyxy.cpu().numpy().astype(float) if len(rd.boxes) else np.zeros((0, 4))
                 hcls = rd.boxes.cls.cpu().numpy().astype(int) if len(rd.boxes) else np.zeros(0, int)
 
@@ -207,5 +210,17 @@ class LiveWorker(threading.Thread):
         """由 API 调用：更新工地范围。传空字典等于关闭过滤。"""
         self.roi = data if isinstance(data, dict) and data.get("cameras") else {"cameras": {}}
 
+    def apply_settings(self, s: dict) -> None:
+        """由设置页调用：更新阈值（下一帧生效）。"""
+        if not isinstance(s, dict):
+            return
+        for key, attr in (("conf", "conf"), ("cooldown_sec", "cooldown_sec"), ("min_person_h", "min_person_h")):
+            if key in s:
+                try:
+                    setattr(self, attr, float(s[key]))
+                except (TypeError, ValueError):
+                    pass
+
     def stop(self):
         self._running = False
+

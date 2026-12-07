@@ -22,6 +22,8 @@
 |---|---|---|---|
 | `status` | string | 空 | 按状态过滤 |
 | `camera` | string | 空 | 按摄像头过滤 |
+| `date_from` | string | 空 | 起始日期，`2026-12-07`（含当天） |
+| `date_to` | string | 空 | 结束日期，`2026-12-07`（含当天） |
 | `limit` | int | 100 | 1—1000 |
 | `offset` | int | 0 | 分页 |
 
@@ -67,6 +69,25 @@
 响应：`{"ok": true, "id": 96, "status": "handled"}`
 
 错误：`status` 非法 → 400；id 不存在 → 404。
+
+> 标成 `false_positive` 时，后端会把抓拍存进 `datasets/feedback/`，作为后续训练的难例（误报回流）。
+
+### `GET /api/events/{id}/clip`
+
+事件前后各约 2 秒的 **GIF**（360px 宽、4fps），用于确认"这人到底戴没戴"。
+
+- 返回 `image/gif`；首次请求时生成并缓存到 `captures/clips/<id>.gif`；
+- 源视频不可用或时间超出范围 → 404。
+
+### `GET /api/events/export.csv`
+
+按同样的过滤条件导出 CSV（带 BOM，Excel 直接打开不乱码）。
+
+| 参数 | 说明 |
+|---|---|
+| `status` / `camera` / `date_from` / `date_to` | 同列表接口 |
+
+列：`id, 时间, 摄像头, 轨迹, 开始秒, 结束秒, 判定比例, 状态, 抓拍`
 
 ## 二、统计
 
@@ -130,7 +151,48 @@
 
 **限制**：ROI 只适合**固定机位**。镜头会平移/变焦时，多边形对不准，可能把真违规也切掉。
 
-## 五、静态资源
+## 五、摄像头
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/cameras` | 列表：`{"items": [{"id","name","source","enabled","created_at"}]}` |
+| `POST /api/cameras` | 新增：`{"name":"cam-a","source":"rtsp://...","enabled":true}`；重名 → 400 |
+| `PATCH /api/cameras/{id}` | 启停：`{"enabled": false}`；不存在 → 404 |
+| `DELETE /api/cameras/{id}` | 删除；不存在 → 404 |
+
+> 当前实时推流只挂了一路（`live`）；这个表先用于"多路管理"的页面与后续接入。
+
+## 六、设置
+
+### `GET /api/settings`
+
+```json
+{"conf": 0.25, "person_conf": 0.3, "window": 15,
+ "violation_ratio": 0.6, "cooldown_sec": 30.0, "min_person_h": 0.08}
+```
+
+### `PUT /api/settings`
+
+只传要改的字段即可：
+
+```json
+{"conf": 0.35, "cooldown_sec": 20}
+```
+
+- 越界返回 400（`conf` 0.05—0.95、`window` 5—60、`cooldown_sec` 0—600 等）；
+- 保存后**实时推理下一帧生效**（置信度/冷却/最小人体高度），窗口帧数需重启。
+
+## 七、误报回流
+
+### `GET /api/feedback`
+
+```json
+{"count": 3, "dir": "...\\datasets\\feedback", "recent": ["fp_01098.jpg"]}
+```
+
+标成误报的事件会把抓拍复制到该目录，并追加一行到 `feedback.jsonl`；攒够后可打包成下一轮训练的难例集。
+
+## 八、静态资源
 
 | 路径 | 内容 |
 |---|---|
@@ -141,7 +203,7 @@
 | `GET /nav.js` | 统一顶栏 |
 | `GET /captures/{name}` | 抓拍图；`name` 不允许含路径分隔符 |
 
-## 六、配置（环境变量）
+## 九、配置（环境变量）
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
@@ -151,27 +213,25 @@
 | `P2_LIVE_START` | 505 | 从第几秒开始循环（用样例时为 0） |
 | `P2_LIVE_LEN` | 45 | 循环片段长度（秒，0=整段） |
 | `P2_ROIS` | `demo/p2_demo/rois.json` | ROI 配置文件 |
+| `P2_SETTINGS` | `demo/p2_demo/settings.json` | 阈值等运行参数 |
 
-## 七、规划中的接口（未实现，前端可先做页面）
+## 十、规划中的接口（未实现，前端可先做页面）
 
 > 标 ⏳ 的是"后端未实现"，前端可先按此契约做 mock，实现后直接替换。
+> 2026-12-07：摄像头、设置、CSV 导出已经实现，从本表移除。
 
 | 接口 | 说明 | 状态 |
 |---|---|---|
-| `GET /api/cameras` | 摄像头列表（id、名称、地址、状态） | ⏳ |
-| `POST /api/cameras` | 新增摄像头 | ⏳ |
-| `DELETE /api/cameras/{id}` | 删除摄像头 | ⏳ |
-| `GET /api/settings` | 阈值、冷却时间、最小人体高度等 | ⏳ |
-| `PUT /api/settings` | 修改设置 | ⏳ |
-| `GET /api/events/export.csv` | 导出事件表 | ⏳ |
 | `WS /api/live/events` | 事件推送（替代 2 秒轮询） | ⏳ |
+| `GET /api/feedback/export.zip` | 把误报样本打包成训练用数据集 | ⏳ |
 
 **约定**：新增接口先在本节写契约，确认后再实现；实现完成后把状态改成 ✅ 并注明版本号。
 
-## 八、Mock 说明
+## 十一、Mock 说明
 
 `python scripts\make_uikit.py --zip ...` 生成的 UI 开发包里，`mock_server.py` 实现了本文档**第一节到第三节**的全部接口（返回假数据）。
 
 新增接口后，同步更新 `make_uikit.py` 里的 `MOCK` 字符串，组员重新打包即可拿到新 mock。
+
 
 

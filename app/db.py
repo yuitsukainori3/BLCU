@@ -30,6 +30,15 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_status ON events(status);
 CREATE INDEX IF NOT EXISTS idx_events_camera ON events(camera);
+CREATE INDEX IF NOT EXISTS idx_events_time ON events(created_at);
+
+CREATE TABLE IF NOT EXISTS cameras (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT    NOT NULL UNIQUE,
+    source     TEXT,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 """
 
 VALID_STATUS = {"open", "handled", "false_positive"}
@@ -59,7 +68,9 @@ def insert_events(conn: sqlite3.Connection, items: list[dict]) -> int:
 
 
 def list_events(conn: sqlite3.Connection, status: str | None = None,
-                camera: str | None = None, limit: int = 100, offset: int = 0) -> list[dict]:
+                camera: str | None = None, limit: int = 100, offset: int = 0,
+                date_from: str | None = None, date_to: str | None = None) -> list[dict]:
+    """date_from / date_to 形如 2026-12-07（含当天）。"""
     sql = "SELECT * FROM events WHERE 1=1"
     args: list = []
     if status:
@@ -68,9 +79,48 @@ def list_events(conn: sqlite3.Connection, status: str | None = None,
     if camera:
         sql += " AND camera = ?"
         args.append(camera)
+    if date_from:
+        sql += " AND substr(created_at, 1, 10) >= ?"
+        args.append(date_from)
+    if date_to:
+        sql += " AND substr(created_at, 1, 10) <= ?"
+        args.append(date_to)
     sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
     args += [int(limit), int(offset)]
     return [dict(r) for r in conn.execute(sql, args)]
+
+
+# ---------------- 摄像头 ----------------
+
+def list_cameras(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute("SELECT * FROM cameras ORDER BY id").fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_camera(conn: sqlite3.Connection, name: str, source: str = "", enabled: bool = True) -> dict:
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO cameras (name, source, enabled) VALUES (?,?,?)",
+            (name, source, 1 if enabled else 0))
+    return get_camera(conn, int(cur.lastrowid))
+
+
+def get_camera(conn: sqlite3.Connection, camera_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def set_camera_enabled(conn: sqlite3.Connection, camera_id: int, enabled: bool) -> bool:
+    with conn:
+        cur = conn.execute("UPDATE cameras SET enabled = ? WHERE id = ?", (1 if enabled else 0, camera_id))
+    return cur.rowcount > 0
+
+
+def delete_camera(conn: sqlite3.Connection, camera_id: int) -> bool:
+    with conn:
+        cur = conn.execute("DELETE FROM cameras WHERE id = ?", (camera_id,))
+    return cur.rowcount > 0
+
 
 
 def get_event(conn: sqlite3.Connection, event_id: int) -> dict | None:

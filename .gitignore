@@ -103,3 +103,8 @@ demo/eval_clip2/
 
 # UI 开发包生成目录
 demo/uikit/
+
+# 运行时配置与误报回流
+demo/p2_demo/settings.json
+demo/p2_demo/captures/clips/
+datasets/feedback/

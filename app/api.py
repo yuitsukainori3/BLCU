@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """事件查询 + 实时推流接口（FastAPI）。
 
 启动（在仓库根目录）：
@@ -24,7 +24,12 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import os
+import shutil
+import sqlite3
 import time
 from pathlib import Path
 
@@ -33,7 +38,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, roi
+from . import db, roi, settings
 from .live import LiveWorker
 from .paths import resolve_det_weights, resolve_person_weights
 
@@ -66,11 +71,37 @@ CAPTURES.mkdir(parents=True, exist_ok=True)
 ROI_PATH = Path(os.environ.get("P2_ROIS", ROOT / "demo" / "p2_demo" / "rois.json"))
 ROI_DATA = roi.load(ROI_PATH)
 
+SETTINGS_PATH = Path(os.environ.get("P2_SETTINGS", ROOT / "demo" / "p2_demo" / "settings.json"))
+SETTINGS = settings.load(SETTINGS_PATH)
+
+CLIPS_DIR = CAPTURES / "clips"          # 事件回放动图
+FEEDBACK_DIR = ROOT / "datasets" / "feedback"   # 误报回流
+CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+
 _worker: LiveWorker | None = None
 
 
 class StatusBody(BaseModel):
     status: str
+
+
+class CameraBody(BaseModel):
+    name: str
+    source: str = ""
+    enabled: bool = True
+
+
+class CameraPatch(BaseModel):
+    enabled: bool
+
+
+class SettingsBody(BaseModel):
+    conf: float | None = None
+    person_conf: float | None = None
+    window: int | None = None
+    violation_ratio: float | None = None
+    cooldown_sec: float | None = None
+    min_person_h: float | None = None
 
 
 class RoiBody(BaseModel):
@@ -87,6 +118,67 @@ def _on_event(ev: dict, crop) -> None:
         cv2.imwrite(str(CAPTURES / name), crop)
         ev = dict(ev, capture=f"captures/{name}")
     db.insert_events(_conn, [ev])
+
+
+def _make_clip_gif(t_sec: float, out: Path, span: float = 2.0, sample_fps: float = 4.0) -> bool:
+    """截取 t_sec 前后各 span 秒，存成 GIF（浏览器可直接播放）。"""
+    import cv2
+    from PIL import Image
+
+    if not LIVE_VIDEO.is_file():
+        return False
+    cap = cv2.VideoCapture(str(LIVE_VIDEO))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    if total <= 0:
+        cap.release()
+        return False
+    duration = total / fps
+    start = max(0.0, min(t_sec, duration) - span)
+    end = min(duration, start + span * 2)
+    if end - start < 0.5:
+        cap.release()
+        return False
+
+    frames = []
+    step = max(1, int(fps / sample_fps))
+    idx = int(start * fps)
+    while idx < int(end * fps):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+        ok, frame = cap.read()
+        if not ok:
+            break
+        h, w = frame.shape[:2]
+        frames.append(cv2.cvtColor(cv2.resize(frame, (360, int(360 * h / w))), cv2.COLOR_BGR2RGB))
+        idx += step
+    cap.release()
+    if len(frames) < 2:
+        return False
+    ims = [Image.fromarray(f) for f in frames]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ims[0].save(out, save_all=True, append_images=ims[1:],
+                duration=int(1000 / sample_fps), loop=0)
+    return True
+
+
+def _save_feedback(event_id: int) -> None:
+    """标成误报时，把抓拍和元信息存进 datasets/feedback/，供后续训练使用。"""
+    ev = db.get_event(_conn, event_id)
+    if not ev:
+        return
+    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
+    src = CAPTURES / Path(ev.get("capture") or "").name
+    dst = FEEDBACK_DIR / f"fp_{event_id:05d}.jpg"
+    if src.is_file() and not dst.is_file():
+        shutil.copy2(src, dst)
+    meta = FEEDBACK_DIR / "feedback.jsonl"
+    with meta.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({
+            "event_id": event_id, "camera": ev.get("camera"), "track_id": ev.get("track_id"),
+            "start_sec": ev.get("start_sec"), "ratio": ev.get("ratio"),
+            "capture": dst.name if dst.is_file() else None,
+            "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }, ensure_ascii=False) + "\n")
 
 
 def _get_worker() -> LiveWorker:
@@ -109,9 +201,43 @@ def health():
 
 @app.get("/api/events")
 def list_events(status: str | None = None, camera: str | None = None,
-                limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
-    items = db.list_events(_conn, status=status, camera=camera, limit=limit, offset=offset)
+                limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0),
+                date_from: str | None = None, date_to: str | None = None):
+    """date_from / date_to 形如 2026-12-07（含当天）。"""
+    items = db.list_events(_conn, status=status, camera=camera, limit=limit, offset=offset,
+                           date_from=date_from, date_to=date_to)
     return {"count": len(items), "items": items}
+
+
+@app.get("/api/events/export.csv")
+def export_events(status: str | None = None, camera: str | None = None,
+                  date_from: str | None = None, date_to: str | None = None):
+    """导出事件表（Excel 可直接打开）。"""
+    items = db.list_events(_conn, status=status, camera=camera, limit=100000, offset=0,
+                           date_from=date_from, date_to=date_to)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "时间", "摄像头", "轨迹", "开始秒", "结束秒", "判定比例", "状态", "抓拍"])
+    for e in items:
+        writer.writerow([e["id"], e["created_at"], e["camera"], e["track_id"],
+                         e["start_sec"], e["end_sec"], e["ratio"], e["status"], e["capture"]])
+    data = ("\ufeff" + buf.getvalue()).encode("utf-8")   # BOM：Excel 打开不乱码
+    return StreamingResponse(io.BytesIO(data), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": 'attachment; filename="events.csv"'})
+
+
+@app.get("/api/events/{event_id}/clip")
+def get_event_clip(event_id: int):
+    """事件前后约 3 秒的动图（GIF），用于确认「这人到底戴没戴」。"""
+    ev = db.get_event(_conn, event_id)
+    if ev is None:
+        raise HTTPException(404, "事件不存在")
+    gif = CLIPS_DIR / f"{event_id}.gif"
+    if not gif.is_file():
+        ok = _make_clip_gif(float(ev.get("start_sec") or 0), gif)
+        if not ok:
+            raise HTTPException(404, "无法生成片段（源视频不可用或超出范围）")
+    return FileResponse(gif, media_type="image/gif")
 
 
 @app.get("/api/events/{event_id}")
@@ -130,6 +256,8 @@ def set_status(event_id: int, body: StatusBody):
         raise HTTPException(400, str(exc)) from exc
     if not ok:
         raise HTTPException(404, "事件不存在")
+    if body.status == "false_positive":
+        _save_feedback(event_id)
     return {"ok": True, "id": event_id, "status": body.status}
 
 
@@ -216,6 +344,67 @@ def stream():
     return StreamingResponse(_mjpeg(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
+# ---------------- 摄像头管理 ----------------
+
+@app.get("/api/cameras")
+def list_cameras():
+    return {"items": db.list_cameras(_conn)}
+
+
+@app.post("/api/cameras")
+def add_camera(body: CameraBody):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "摄像头名不能为空")
+    try:
+        return db.add_camera(_conn, name, body.source, body.enabled)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(400, f"摄像头「{name}」已存在") from exc
+
+
+@app.patch("/api/cameras/{camera_id}")
+def patch_camera(camera_id: int, body: CameraPatch):
+    if not db.set_camera_enabled(_conn, camera_id, body.enabled):
+        raise HTTPException(404, "摄像头不存在")
+    return db.get_camera(_conn, camera_id)
+
+
+@app.delete("/api/cameras/{camera_id}")
+def remove_camera(camera_id: int):
+    if not db.delete_camera(_conn, camera_id):
+        raise HTTPException(404, "摄像头不存在")
+    return {"ok": True, "id": camera_id}
+
+
+# ---------------- 设置 ----------------
+
+@app.get("/api/settings")
+def get_settings():
+    return SETTINGS
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsBody):
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        clean = settings.save(SETTINGS_PATH, {**SETTINGS, **patch})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    SETTINGS.update(clean)
+    if _worker is not None:
+        _worker.apply_settings(clean)
+    return clean
+
+
+# ---------------- 误报回流 ----------------
+
+@app.get("/api/feedback")
+def feedback_summary():
+    files = sorted(FEEDBACK_DIR.glob("fp_*.jpg"))
+    return {"count": len(files), "dir": str(FEEDBACK_DIR),
+            "recent": [f.name for f in files[-10:]]}
+
+
 @app.get("/captures/{name}")
 def get_capture(name: str):
     if "/" in name or "\\" in name or name.startswith("."):
@@ -228,3 +417,5 @@ def get_capture(name: str):
 
 if STATIC.is_dir():
     app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
+
+
