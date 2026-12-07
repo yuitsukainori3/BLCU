@@ -100,3 +100,6 @@ demo/p2_demo/rois.json
 
 # 事件级评测片段（可重新生成）
 demo/eval_clip2/
+
+# UI 开发包生成目录
+demo/uikit/
