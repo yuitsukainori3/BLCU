@@ -1,4 +1,4 @@
-# 接口契约（API）
+﻿# 接口契约（API）
 
 > 前端按这份文档开发（可先用 mock 包），后端按这份文档实现。
 > **改接口必须同时改本文档**，并在群里说一声。
@@ -229,9 +229,10 @@
 
 ## 十一、Mock 说明
 
-`python scripts\make_uikit.py --zip ...` 生成的 UI 开发包里，`mock_server.py` 实现了本文档**第一节到第三节**的全部接口（返回假数据）。
+`python scripts\make_uikit.py --zip ...` 生成的 UI 开发包里，`mock_server.py` 实现了本文档**第一到第七节**的全部接口（返回假数据）：事件列表与筛选、CSV 导出、事件回放 GIF、摄像头 CRUD、设置读写、反馈统计、ROI。
 
 新增接口后，同步更新 `make_uikit.py` 里的 `MOCK` 字符串，组员重新打包即可拿到新 mock。
+
 
 
 

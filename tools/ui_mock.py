@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import mimetypes
 import os
@@ -43,14 +44,20 @@ def _load_events(path: Path) -> list:
     if not path.is_file():
         return []
     raw = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(raw, dict):
-        return list(raw.get("items", []))
-    return list(raw)
+    items = list(raw.get("items", [])) if isinstance(raw, dict) else list(raw)
+    # events.json 用 event_id，接口统一用 id
+    for e in items:
+        if "id" not in e and "event_id" in e:
+            e["id"] = e["event_id"]
+    return items
 
 
 EVENTS = _load_events(EVENTS_FILE)
 CAPTURES = sorted(CAPTURES_DIR.glob("*.jpg")) if CAPTURES_DIR.is_dir() else []
 ROIS: dict = {}
+CAMERAS: list = []
+SETTINGS = {"conf": 0.25, "person_conf": 0.3, "window": 15,
+            "violation_ratio": 0.6, "cooldown_sec": 30.0, "min_person_h": 0.08}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -89,8 +96,31 @@ class Handler(BaseHTTPRequestHandler):
                 items = [e for e in items if e.get("status") == q["status"][0]]
             if q.get("camera"):
                 items = [e for e in items if e.get("camera") == q["camera"][0]]
+            if q.get("date_from"):
+                items = [e for e in items if str(e.get("created_at", ""))[:10] >= q["date_from"][0]]
+            if q.get("date_to"):
+                items = [e for e in items if str(e.get("created_at", ""))[:10] <= q["date_to"][0]]
             limit = int(q.get("limit", ["100"])[0])
             return self._json({"count": len(items), "items": list(reversed(items))[:limit]})
+
+        if p == "/api/events/export.csv":
+            return self._export_csv()
+
+        if p.startswith("/api/events/") and p.endswith("/clip"):
+            parts = [x for x in p.split("/") if x]
+            if len(parts) != 4 or not parts[2].isdigit():
+                return self._json({"detail": "事件 id 不合法"}, 400)
+            return self._clip(int(parts[2]))
+
+        if p == "/api/cameras":
+            return self._json({"items": CAMERAS})
+
+        if p == "/api/settings":
+            return self._json(SETTINGS)
+
+        if p == "/api/feedback":
+            n = sum(1 for e in EVENTS if e.get("status") == "false_positive")
+            return self._json({"count": n, "dir": "(mock)", "recent": []})
 
         if p == "/api/stats":
             groups = {}
@@ -123,10 +153,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         parts = u.path.strip("/").split("/")
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length) or b"{}")
+
+        if parts == ["api", "cameras"]:
+            name = (body.get("name") or "").strip()
+            if not name:
+                return self._json({"detail": "摄像头名不能为空"}, 400)
+            if any(c["name"] == name for c in CAMERAS):
+                return self._json({"detail": f"摄像头「{name}」已存在"}, 400)
+            cam = {"id": len(CAMERAS) + 1, "name": name, "source": body.get("source", ""),
+                   "enabled": 1 if body.get("enabled", True) else 0, "created_at": "2026-12-07 12:00:00"}
+            CAMERAS.append(cam)
+            return self._json(cam)
+
         if len(parts) == 4 and parts[:2] == ["api", "events"] and parts[3] == "status":
             eid = int(parts[2])
-            length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(length) or b"{}")
             for e in EVENTS:
                 if e.get("id") == eid:
                     e["status"] = body.get("status", e.get("status"))
@@ -134,20 +176,73 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"detail": "事件不存在"}, 404)
         return self._json({"detail": "not found"}, 404)
 
+    def do_PATCH(self):
+        u = urllib.parse.urlparse(self.path)
+        parts = u.path.strip("/").split("/")
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if len(parts) == 3 and parts[:2] == ["api", "cameras"]:
+            cid = int(parts[2])
+            for c in CAMERAS:
+                if c["id"] == cid:
+                    c["enabled"] = 1 if body.get("enabled", True) else 0
+                    return self._json(c)
+            return self._json({"detail": "摄像头不存在"}, 404)
+        return self._json({"detail": "not found"}, 404)
+
     def do_PUT(self):
         u = urllib.parse.urlparse(self.path)
         parts = u.path.strip("/").split("/")
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length) or b"{}")
+
         if len(parts) == 3 and parts[:2] == ["api", "rois"]:
             cam = urllib.parse.unquote(parts[2])
-            length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(length) or b"{}")
             pts = body.get("points") or []
             if len(pts) < 3:
                 return self._json({"detail": "多边形至少需要 3 个点"}, 400)
             ROIS[cam] = {"enabled": bool(body.get("enabled", True)), "points": pts}
             return self._json({"ok": True, "camera": cam, "points": len(pts),
                                "enabled": ROIS[cam]["enabled"]})
+
+        if parts == ["api", "settings"]:
+            for k, v in body.items():
+                if k in SETTINGS and isinstance(v, (int, float)):
+                    SETTINGS[k] = v
+            return self._json(SETTINGS)
         return self._json({"detail": "not found"}, 404)
+
+    def _export_csv(self):
+        import csv
+
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["id", "时间", "摄像头", "轨迹", "开始秒", "结束秒", "判定比例", "状态", "抓拍"])
+        for e in EVENTS:
+            w.writerow([e.get("id"), e.get("created_at"), e.get("camera"), e.get("track_id"),
+                        e.get("start_sec"), e.get("end_sec"), e.get("ratio"), e.get("status"), e.get("capture")])
+        data = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", 'attachment; filename="events.csv"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _clip(self, eid: int):
+        from PIL import Image
+
+        ev = next((e for e in EVENTS if e.get("id") == eid), None)
+        if not ev:
+            return self._json({"detail": "事件不存在"}, 404)
+        src = CAPTURES_DIR / Path(str(ev.get("capture", ""))).name
+        if not src.is_file():
+            return self._json({"detail": "抓拍图不存在"}, 404)
+        buf = io.BytesIO()
+        im = Image.open(src).convert("RGB")
+        im.thumbnail((360, 360))
+        im.save(buf, format="GIF", duration=1500, loop=0)
+        self._send(200, buf.getvalue(), "image/gif")
 
     def do_DELETE(self):
         u = urllib.parse.urlparse(self.path)
@@ -184,3 +279,4 @@ if __name__ == "__main__":
     print(f"假数据：{DATA}")
     print(f"预览：http://127.0.0.1:{port}   （Ctrl+C 停止）", flush=True)
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
